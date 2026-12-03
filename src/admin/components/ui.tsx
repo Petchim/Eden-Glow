@@ -154,6 +154,26 @@ const BADGE_TONE: Record<string, string> = {
   no_show: 'grey',
   draft: 'grey',
   Expense: 'red',
+  // Eden Glow Rewards
+  rw_REQUESTED: 'amber',
+  rw_RESERVED: 'blue',
+  rw_APPROVED: 'rose',
+  rw_REDEEMED: 'green',
+  rw_REJECTED: 'red',
+  rw_CANCELLED: 'grey',
+  rw_EXPIRED: 'grey',
+  rw_PENDING: 'amber',
+  rw_SENDING: 'blue',
+  rw_SENT: 'blue',
+  rw_DELIVERED: 'green',
+  rw_READ: 'green',
+  rw_FAILED: 'red',
+  rw_SKIPPED: 'grey',
+  rw_CREDITED: 'green',
+  rw_OPEN: 'green',
+  rw_DEPLETED: 'grey',
+  rw_ACTIVE: 'green',
+  rw_INACTIVE: 'grey',
 };
 const STATUS_LABEL: Record<string, string | undefined> = { ...PAYMENT_STATUS_LABEL, ...APPT_STATUS_LABEL };
 

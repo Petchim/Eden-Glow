@@ -295,6 +295,8 @@ const call = <A extends unknown[], R>(fn: (...args: A) => R) => async (...args: 
     throw toApiError(e);
   }
 };
+/** The same owner check, for modules outside the AdminApi contract (Eden Glow Rewards). */
+export const adminGuard = call;
 const ref = (name: string, id?: string): DocumentReference =>
   id ? doc(firebase().db, name, id) : doc(collection(firebase().db, name));
 const cached = <N extends ListName>(name: N, id: string, message: string): Docs[N] =>

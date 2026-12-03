@@ -424,5 +424,143 @@ service cloud.firestore {
           && d.complete is bool;
       }
     }
+
+    // ---------- Eden Glow Rewards (loyalty coins) ----------
+    // The salon owner READS everything here (dashboards, histories, logs) but cannot write it from the
+    // browser: every coin movement is made by the Cloudflare Worker as the dedicated Loyalty Bot
+    // (a Firebase Auth user listed at loyaltyBots/{uid}, created by hand in the Console), after the
+    // Worker has verified the owner's request. The bot has no access to customers, invoices, payments
+    // or any other salon data, and the ledger can only ever grow (no edits, no deletes).
+    function isLoyaltyBot() {
+      return signedIn() && exists(/databases/$(database)/documents/loyaltyBots/$(request.auth.uid));
+    }
+    function coin(v) {
+      return v is int && v >= 0 && v <= 100000000;
+    }
+    function signedCoin(v) {
+      return v is int && v >= -100000000 && v <= 100000000;
+    }
+    function unchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+    match /loyaltyBots/{uid} {
+      allow read, write: if false;
+    }
+
+    match /loyaltySettings/{id} {
+      allow read: if isAdmin() || isLoyaltyBot();
+      allow create, update: if isLoyaltyBot() && id == 'program' && validProgram(request.resource.data);
+      allow delete: if false;
+
+      function validProgram(d) {
+        return d.serviceCoins is map
+          && d.expiryMonths is int && d.expiryMonths >= 1 && d.expiryMonths <= 120
+          && coin(d.referralBonus) && d.referralEnabled is bool
+          && d.holdDays is int && d.holdDays >= 1 && d.holdDays <= 365
+          && d.tiers is list && d.tiers.size() >= 1 && d.tiers.size() <= 8
+          && d.reminderDays is list && d.reminderDays.size() <= 4
+          && d.notifyEveryCredit is bool
+          && d.whatsapp is map && d.whatsapp.enabled is bool;
+      }
+    }
+
+    match /loyaltyCustomers/{id} {
+      allow read: if isAdmin() || isLoyaltyBot();
+      allow create: if isLoyaltyBot() && validMember(request.resource.data);
+      allow update: if isLoyaltyBot() && validMember(request.resource.data) && unchanged(['customerId', 'createdAt']);
+      allow delete: if false;
+
+      function validMember(d) {
+        return d.customerId == id
+          && isStr(d.name, 80) && isStr(d.phone, 20)
+          && coin(d.balance) && coin(d.reserved)
+          && coin(d.lifetimeEarned) && coin(d.lifetimeCredited) && coin(d.lifetimeRedeemed) && coin(d.lifetimeExpired)
+          && d.whatsappOptIn is bool
+          && isStr(d.tier, 30);
+      }
+    }
+
+    match /loyaltyLots/{id} {
+      allow read: if isAdmin() || isLoyaltyBot();
+      allow create: if isLoyaltyBot() && validLot(request.resource.data) && request.resource.data.remaining == request.resource.data.earned;
+      allow update: if isLoyaltyBot() && validLot(request.resource.data)
+        && unchanged(['customerId', 'sourceTxId', 'sourceType', 'earned', 'earnedAt', 'expiresAt']);
+      allow delete: if false;
+
+      function validLot(d) {
+        return d.customerId is string && d.earned is int && d.earned > 0 && d.earned <= 100000000
+          && coin(d.remaining) && coin(d.expired) && d.remaining + d.expired <= d.earned
+          && d.status in ['OPEN', 'DEPLETED', 'EXPIRED']
+          && d.expiresAt is string && d.earnedAt is string;
+      }
+    }
+
+    // The coin ledger: append-only.
+    match /loyaltyTransactions/{id} {
+      allow read: if isAdmin() || isLoyaltyBot();
+      allow create: if isLoyaltyBot()
+        && request.resource.data.customerId is string
+        && request.resource.data.type in ['EARN', 'REFERRAL_BONUS', 'ADJUST_ADD', 'ADJUST_DEDUCT', 'RESERVE', 'RELEASE', 'REDEEM', 'EXPIRE', 'REVERSAL']
+        && signedCoin(request.resource.data.amount)
+        && coin(request.resource.data.balanceAfter) && coin(request.resource.data.reservedAfter)
+        && request.resource.data.actorUid is string
+        && request.resource.data.createdAt is string;
+      allow update, delete: if false;
+    }
+
+    match /loyaltyRewards/{id} {
+      allow read: if isAdmin() || isLoyaltyBot();
+      allow create, update: if isLoyaltyBot() && validReward(request.resource.data);
+      allow delete: if false; // switch a reward off instead, so history stays readable
+
+      function validReward(d) {
+        return isStr(d.name, 80) && d.name.size() >= 2
+          && d.code is string && d.code.matches('^[A-Z0-9]{3,16}$')
+          && d.type in ['FREE_SERVICE', 'DISCOUNT']
+          && d.coins is int && d.coins >= 1 && d.coins <= 1000000
+          && d.active is bool
+          && coin(d.claimedCount) && coin(d.redeemedCount);
+      }
+    }
+
+    match /loyaltyRedemptions/{id} {
+      allow read: if isAdmin() || isLoyaltyBot();
+      allow create: if isLoyaltyBot() && validRedemption(request.resource.data);
+      allow update: if isLoyaltyBot() && validRedemption(request.resource.data) && unchanged(['customerId', 'rewardId', 'source', 'requestedAt']);
+      allow delete: if false;
+
+      function validRedemption(d) {
+        return d.customerId is string && d.rewardId is string
+          && d.status in ['REQUESTED', 'RESERVED', 'APPROVED', 'REDEEMED', 'REJECTED', 'CANCELLED', 'EXPIRED']
+          && coin(d.coins) && d.source in ['ADMIN', 'WHATSAPP']
+          && d.allocations is list && d.history is list;
+      }
+    }
+
+    // One referrer per new customer, never themselves.
+    match /loyaltyReferrals/{id} {
+      allow read: if isAdmin() || isLoyaltyBot();
+      allow create: if isLoyaltyBot() && request.resource.data.referrerId is string && request.resource.data.referrerId != id
+        && request.resource.data.newCustomerId == id && request.resource.data.status == 'PENDING';
+      allow update: if isLoyaltyBot() && unchanged(['referrerId', 'newCustomerId', 'createdAt'])
+        && resource.data.status == 'PENDING' && request.resource.data.status in ['CREDITED', 'REJECTED'];
+      allow delete: if false;
+    }
+
+    // WhatsApp messages: queued, sent and tracked by the Worker; the owner sees the log.
+    match /loyaltyOutbox/{id} {
+      allow read: if isAdmin() || isLoyaltyBot();
+      allow create, update: if isLoyaltyBot()
+        && request.resource.data.status in ['PENDING', 'SENDING', 'SENT', 'DELIVERED', 'READ', 'FAILED', 'SKIPPED']
+        && request.resource.data.kind in ['template', 'text'];
+      allow delete: if false;
+    }
+
+    // Who changed what in the rewards programme: append-only.
+    match /loyaltyAudit/{id} {
+      allow read: if isAdmin() || isLoyaltyBot();
+      allow create: if isLoyaltyBot() && request.resource.data.action is string && request.resource.data.actorUid is string && request.resource.data.at is string;
+      allow update, delete: if false;
+    }
   }
 }

@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import AIcon, { type AIconName } from '../components/AIcon.tsx';
 import CustomerForm from '../components/CustomerForm.tsx';
+import BillRewards, { withoutRewardTag, withRewardTag, type AppliedReward } from '../components/BillRewards.tsx';
+import { loyaltyApi } from '../api/loyalty.ts';
+import { rewardTagsIn } from '../lib/loyalty.ts';
 import { Avatar, Card, Confirm, ErrorNote, Field, PageHeader, Segmented } from '../components/ui.tsx';
 import Img from '../../components/ui/Img.tsx';
 import { api, ApiError, newIdempotencyKey, type AppointmentView, type InvoicePayload, type InvoiceView, type ServiceRow } from '../api/index.ts';
@@ -134,6 +137,7 @@ export default function CreateBill() {
   const [newCustomer, setNewCustomer] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [saved, setSaved] = useState('');
+  const [applied, setApplied] = useState<AppliedReward | null>(null);
   const amountTouched = useRef(false);
   const key = useRef(newIdempotencyKey());
   const { busy, error, setError, run } = useAction();
@@ -241,11 +245,33 @@ export default function CreateBill() {
     }
   };
 
+  /** Apply (or remove) a reserved Eden Glow reward as a bill discount, tagged in the discount reason. */
+  const applyReward = (r: AppliedReward | null) => {
+    const base = (Number(billDiscount) || 0) - (applied?.discount || 0);
+    setBillDiscount(Math.max(0, base + (r?.discount || 0)) || '');
+    setDiscountReason((reason) => (r ? withRewardTag(reason, r) : withoutRewardTag(reason)));
+    setApplied(r);
+  };
+
+  // a reward belongs to one customer: drop it from the bill if the customer changes
+  useEffect(() => {
+    if (applied) applyReward(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customer?.id, mode]);
+
   const generate = async () => {
     const msg = validate();
     if (msg) return setError(new ApiError(400, msg));
     const inv = await run(() => api.invoices.issue(payload(), key.current));
-    if (inv) nav(`/admin/invoices/${inv.id}`, { replace: true });
+    if (inv) {
+      if (loyaltyApi.available) {
+        // Eden Glow Rewards: complete any reward used on this bill, then credit coins if it is fully paid.
+        // Best effort: the invoice screen shows the result and can retry; billing is never blocked.
+        for (const id of rewardTagsIn(inv.discountReason || discountReason)) await loyaltyApi.redemptions.act(id, 'redeem', { invoiceId: inv.id }).catch(() => null);
+        if (inv.customerId && inv.paymentStatus === 'paid') await loyaltyApi.invoices.process(inv.id).catch(() => null);
+      }
+      nav(`/admin/invoices/${inv.id}`, { replace: true });
+    }
   };
 
   const clearAll = async () => {
@@ -259,6 +285,7 @@ export default function CreateBill() {
     setAppointmentId('');
     setBillDiscount('');
     setDiscountReason('');
+    setApplied(null);
     setNotes('');
     setPayment({ method: 'cash', amount: '', reference: '' });
     amountTouched.current = false;
@@ -522,6 +549,14 @@ export default function CreateBill() {
               </div>
             </dl>
           </Card>
+
+          <BillRewards
+            customerId={mode === 'existing' ? customer?.id || null : null}
+            lines={items.map((l) => ({ serviceId: l.serviceId, name: l.name, qty: l.qty, price: Number(l.price) || 0 }))}
+            subtotal={totals.subtotal}
+            applied={applied}
+            onApply={applyReward}
+          />
 
           <Card title="Payment Details" icon="wallet">
             <p className="ad-label">Payment Method</p>

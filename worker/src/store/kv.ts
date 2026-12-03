@@ -8,6 +8,8 @@
    ig:refresh-due    set after connecting: run a full import next
    ig:manual         time of the last manual sync (30-second cooldown)
    bot:session       the Sync Bot's 1-hour Firebase session (encrypted)
+   bot:session:loyalty  the Loyalty Bot's session (encrypted)
+   loyalty:daily:<day>  the rewards daily job (expiry, reminders) ran that day
    gallery:*         the public gallery cache (see cache/galleryCache.ts)
    Free plan: 1,000 KV writes/day, so nothing here is written unless it
    actually changed.
@@ -23,6 +25,8 @@ export const K = {
   refreshDue: 'ig:refresh-due',
   manual: 'ig:manual',
   bot: 'bot:session',
+  loyaltyBot: 'bot:session:loyalty',
+  loyaltyDaily: (day: string) => `loyalty:daily:${day}`,
 } as const;
 
 export async function getJson<T>(kv: KVLike, key: string): Promise<T | null> {

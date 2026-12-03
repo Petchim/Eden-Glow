@@ -8,6 +8,7 @@ import { api, newIdempotencyKey, type InvoiceDetail as Invoice, type InvoiceView
 import { useAction, useAdminTitle, useApi } from '../hooks.ts';
 import { PAYMENT_METHODS, fmtDate, fmtDateTime, fmtTime, methodLabel, money, num } from '../lib/format.ts';
 import { downloadInvoicePdf } from '../lib/invoicePdf.ts';
+import InvoiceRewards from '../components/InvoiceRewards.tsx';
 
 interface PaymentModalProps {
   inv: Pick<Invoice, 'id' | 'balance'>;
@@ -333,6 +334,8 @@ export default function InvoiceDetail() {
               </dl>
             ))}
           </Card>
+
+          <InvoiceRewards invoice={inv} />
 
           <Card title="Customer Information" icon="user">
             {inv.customer ? (

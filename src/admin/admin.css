@@ -779,3 +779,23 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
 .ad-ig-wide { grid-column: 1 / -1; }
 @media (max-width: 1024px) { .ad-ig-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } .ad-ig-auto { grid-column: 1 / -1; } }
 @media (max-width: 560px) { .ad-ig-summary { grid-template-columns: 1fr 1fr; } }
+
+/* ---------- Eden Glow Rewards ---------- */
+.ad-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 18px; }
+.ad-tab { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--ad-line); background: #fff; color: inherit; font-size: 13px; text-decoration: none; white-space: nowrap; }
+.ad-tab:hover { border-color: var(--ad-rose); }
+.ad-tab.is-active { background: var(--ad-wine); border-color: var(--ad-wine); color: #fff; }
+.ad-rw-coins { font-weight: 700; font-variant-numeric: tabular-nums; }
+.ad-rw-pos { color: #2f7a4a; }
+.ad-rw-neg { color: #b23b3b; }
+.ad-rw-input { width: 96px; }
+.ad-rw-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 18px; align-items: start; }
+.ad-rw-panel { border: 1px dashed var(--ad-line-2); border-radius: 12px; padding: 12px 14px; background: var(--ad-ivory); }
+.ad-rw-panel h3 { margin: 0 0 8px; font-size: 14px; }
+.ad-rw-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ad-rw-list li { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
+.ad-rw-unlock { color: var(--ad-wine); font-weight: 600; }
+.ad-rw-tier { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: #f8dfcf; color: #8a4a2a; font-size: 12px; font-weight: 600; }
+.ad-rw-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--ad-ivory); padding: 1px 6px; border-radius: 6px; }
+.ad-rw-wrap { white-space: normal; word-break: break-word; max-width: 420px; }
+@media (max-width: 900px) { .ad-rw-split { grid-template-columns: 1fr; } }

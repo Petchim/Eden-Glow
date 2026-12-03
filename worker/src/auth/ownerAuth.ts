@@ -35,6 +35,14 @@ function keyFetchFailed(e: unknown): boolean {
 /** Safe diagnostic fields only: stage names, status codes, reason codes, the uid. */
 export type AuthDiag = (stage: string, info: Record<string, string | number | boolean | null>) => void;
 
+/** Owner-check diagnostics for `wrangler dev` only (requests to 127.0.0.1 / localhost). Logs the
+    stage, HTTP status and reason code: never the token, password or any secret. Off when deployed. */
+export function localDiag(request: Request): AuthDiag | undefined {
+  const host = new URL(request.url).hostname;
+  if (!['127.0.0.1', 'localhost', '[::1]', '::1'].includes(host)) return undefined;
+  return (stage, info) => console.log(`[owner-auth] ${stage} ${JSON.stringify(info)}`);
+}
+
 export interface VerifyOptions {
   projectId: string;
   /** Tests pass local keys; production uses Google's (cached per Worker instance). */

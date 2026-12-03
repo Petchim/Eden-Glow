@@ -9,6 +9,8 @@
      POST /instagram/disconnect
      POST /instagram/sync            { retryOf?, full? }  "Sync now" / "Retry"
      POST /gallery/revalidate        { ids (≤5), refreshLinks? } after admin changes
+   Eden Glow Rewards: POST /loyalty/* (owner only) and the WhatsApp
+   webhook /whatsapp/webhook — see loyalty/routes.ts.
    Instagram redirect:
      GET  /instagram/callback        ?code&state
    Cron (wrangler.toml): every 5 minutes → engine.cronTick (incremental
@@ -18,7 +20,8 @@
 import { createBudget, type Budget } from './budget.js';
 import { emulatorHosts, OAUTH_CONFIG, SYNC_CONFIG, missingConfig, type Env } from './env.js';
 import { adminCors, errorResponse, HttpError, json, PUBLIC_CORS, readJson, SECURITY_HEADERS } from './http.js';
-import { requireOwner, type AuthDiag } from './auth/ownerAuth.js';
+import { localDiag, requireOwner } from './auth/ownerAuth.js';
+import { loyaltyCron, loyaltyError, loyaltyRoute, whatsappWebhook } from './loyalty/routes.js';
 import { createFirestoreRest } from './firestore/rest.js';
 import { botSession, type BotSession } from './firestore/botSession.js';
 import { createRestRepo } from './firestore/galleryRepo.js';
@@ -113,13 +116,7 @@ async function callback(request: Request, env: Env): Promise<Response> {
 }
 
 /* ---------- owner endpoints ---------- */
-/** Owner-check diagnostics for `wrangler dev` only (requests to 127.0.0.1 / localhost). Logs the
-    stage, HTTP status and reason code: never the token, password or any secret. Off when deployed. */
-export function localDiag(request: Request): AuthDiag | undefined {
-  const host = new URL(request.url).hostname;
-  if (!['127.0.0.1', 'localhost', '[::1]', '::1'].includes(host)) return undefined;
-  return (stage, info) => console.log(`[owner-auth] ${stage} ${JSON.stringify(info)}`);
-}
+export { localDiag };
 
 async function ownerRoute(request: Request, env: Env, path: string, cors: Record<string, string>): Promise<Response> {
   requireConfig(env, path === '/instagram/connect' ? OAUTH_CONFIG : SYNC_CONFIG);
@@ -198,6 +195,18 @@ export async function handle(request: Request, env: Env): Promise<Response> {
       return serveCache(env, pageKey(id));
     }
     if (path === '/instagram/callback' && request.method === 'GET') return await callback(request, env);
+    if (path === '/whatsapp/webhook') return await whatsappWebhook(request, env);
+    if (path.startsWith('/loyalty/')) {
+      const cors = adminCors(request, env.ADMIN_ORIGINS || '');
+      if (!cors) return json({ error: { code: 'forbidden-origin', message: 'This website is not allowed to use the rewards service.' } }, 403);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+      if (request.method !== 'POST') throw new HttpError(405, 'method', 'Method not allowed.');
+      try {
+        return await loyaltyRoute(request, env, path, cors);
+      } catch (e) {
+        return loyaltyError(e, cors);
+      }
+    }
     if (OWNER_PATHS.includes(path)) {
       const cors = adminCors(request, env.ADMIN_ORIGINS || '');
       if (!cors) return json({ error: { code: 'forbidden-origin', message: 'This website is not allowed to use the Instagram service.' } }, 403);
@@ -219,12 +228,17 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   }
 }
 
-/** The 5-minute cron. */
+/** The 5-minute cron: Instagram sync, then (independently) the rewards outbox and daily job. */
 export async function scheduledRun(env: Env): Promise<unknown> {
-  if (missingConfig(env, SYNC_CONFIG).length) return { skipped: 'not-configured' };
+  const rewards = loyaltyCron(env).catch((e) => {
+    console.warn('Rewards cron failed', e instanceof Error ? e.name : 'unknown');
+    return { error: 'failed' };
+  });
+  if (missingConfig(env, SYNC_CONFIG).length) return { skipped: 'not-configured', rewards: await rewards };
   const { ctx, key } = await makeContext(env, createBudget());
   const result = await cronTick(ctx, () => loadConnection(env.IG_KV, key));
   if ('status' in result && result.status === 'failed') console.warn('Scheduled sync failed', result.error?.code);
+  await rewards;
   return result;
 }
 

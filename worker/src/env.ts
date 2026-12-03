@@ -6,6 +6,9 @@
      INSTAGRAM_APP_ID, INSTAGRAM_REDIRECT_URI, ADMIN_ORIGINS
    Secrets (`wrangler secret put …`, never in files or Git):
      INSTAGRAM_APP_SECRET, TOKEN_KEY, SYNC_BOT_EMAIL, SYNC_BOT_PASSWORD
+   Rewards secrets: LOYALTY_BOT_EMAIL, LOYALTY_BOT_PASSWORD,
+     WHATSAPP_ACCESS_TOKEN, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN
+   Rewards vars: WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_GRAPH_VERSION
    Local development only (.dev.vars):
      FIRESTORE_EMULATOR_HOST, AUTH_EMULATOR_HOST
    ===================================================================== */
@@ -37,6 +40,15 @@ export interface Env {
   SYNC_BOT_PASSWORD: string;
   FIRESTORE_EMULATOR_HOST?: string;
   AUTH_EMULATOR_HOST?: string;
+  /* Eden Glow Rewards (optional until the rewards programme is switched on) */
+  LOYALTY_BOT_EMAIL?: string;
+  LOYALTY_BOT_PASSWORD?: string;
+  /* WhatsApp Cloud API: token, app secret and verify token are SECRETS; the rest are vars */
+  WHATSAPP_ACCESS_TOKEN?: string;
+  WHATSAPP_APP_SECRET?: string;
+  WHATSAPP_VERIFY_TOKEN?: string;
+  WHATSAPP_PHONE_NUMBER_ID?: string;
+  WHATSAPP_GRAPH_VERSION?: string;
 }
 
 /** Names of required settings/secrets that are empty (never their values). */
@@ -52,6 +64,10 @@ export function emulatorHosts(env: Env): { firestore?: string; auth?: string } {
   const ok = (h?: string) => (local && h && /^(127\.0\.0\.1|localhost|\[::1\]):\d{2,5}$/.test(h.trim()) ? h.trim() : undefined);
   return { firestore: ok(env.FIRESTORE_EMULATOR_HOST), auth: ok(env.AUTH_EMULATOR_HOST) };
 }
+
+export const LOYALTY_CONFIG: (keyof Env)[] = ['FIREBASE_PROJECT_ID', 'FIREBASE_API_KEY', 'TOKEN_KEY', 'LOYALTY_BOT_EMAIL', 'LOYALTY_BOT_PASSWORD'];
+export const WHATSAPP_CONFIG: (keyof Env)[] = ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID'];
+export const WHATSAPP_WEBHOOK_CONFIG: (keyof Env)[] = ['WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN'];
 
 export const SYNC_CONFIG: (keyof Env)[] = ['FIREBASE_PROJECT_ID', 'FIREBASE_API_KEY', 'TOKEN_KEY', 'SYNC_BOT_EMAIL', 'SYNC_BOT_PASSWORD'];
 export const OAUTH_CONFIG: (keyof Env)[] = [...SYNC_CONFIG, 'INSTAGRAM_APP_ID', 'INSTAGRAM_APP_SECRET', 'INSTAGRAM_REDIRECT_URI', 'ADMIN_ORIGINS'];

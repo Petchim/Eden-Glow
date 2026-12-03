@@ -25,6 +25,11 @@ export const emulatorHost = env.VITE_FIREBASE_EMULATOR_HOST || '127.0.0.1';
  * Serves the public gallery cache and the owner's Instagram actions. Empty = not set up yet.
  */
 export const instagramApiUrl = (env.VITE_INSTAGRAM_API_URL || '').trim().replace(/\/+$/, '');
+/**
+ * The Cloudflare Worker that also runs Eden Glow Rewards (coin ledger, redemptions, WhatsApp).
+ * Defaults to the Instagram Worker address: it is the same Worker.
+ */
+export const workerUrl = (env.VITE_WORKER_URL || env.VITE_INSTAGRAM_API_URL || '').trim().replace(/\/+$/, '');
 
 const REQUIRED: (keyof typeof firebaseConfig)[] = ['apiKey', 'authDomain', 'projectId', 'appId'];
 /** Names of the VITE_FIREBASE_* variables that are still empty. */

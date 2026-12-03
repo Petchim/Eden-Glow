@@ -93,7 +93,7 @@ export class FirestoreError extends Error {
 
 export const COMMIT_MAX = 100;
 
-export type QueryOp = 'EQUAL' | 'GREATER_THAN' | 'GREATER_THAN_OR_EQUAL' | 'LESS_THAN';
+export type QueryOp = 'EQUAL' | 'GREATER_THAN' | 'GREATER_THAN_OR_EQUAL' | 'LESS_THAN' | 'LESS_THAN_OR_EQUAL' | 'IN';
 export interface StructuredQuery {
   collection: string;
   /** [field, value] = EQUAL, or [field, op, value]. */
@@ -106,15 +106,22 @@ export interface StructuredQuery {
 }
 
 export interface FirestoreRest {
-  get(path: string, token?: string): Promise<Doc | null>;
-  query(q: StructuredQuery, token?: string): Promise<Doc[]>;
+  get(path: string, token?: string, transaction?: string): Promise<Doc | null>;
+  query(q: StructuredQuery, token?: string, transaction?: string): Promise<Doc[]>;
   /** Several documents in one request: path → document, or null if missing. */
-  batchGet(paths: string[], token?: string): Promise<Map<string, Doc | null>>;
+  batchGet(paths: string[], token?: string, transaction?: string): Promise<Map<string, Doc | null>>;
   /** Atomic: all writes apply or none (throws FirestoreError). At most COMMIT_MAX writes. */
-  commit(ops: WriteOp[], token: string): Promise<void>;
+  commit(ops: WriteOp[], token: string, transaction?: string): Promise<void>;
 }
 
-export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projectId: string; emulatorHost?: string; fetch: Fetch }): FirestoreRest {
+/** Read-write transactions (documents:beginTransaction / rollback): reads made with the returned id
+    lock what they read, and the commit fails with ABORTED if a concurrent transaction won. */
+export interface FirestoreRestTx extends FirestoreRest {
+  beginTransaction(token: string): Promise<string>;
+  rollback(transaction: string, token: string): Promise<void>;
+}
+
+export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projectId: string; emulatorHost?: string; fetch: Fetch }): FirestoreRestTx {
   const root = `projects/${projectId}/databases/(default)/documents`;
   const base = emulatorHost ? `http://${emulatorHost}/v1/${root}` : `https://firestore.googleapis.com/v1/${root}`;
   const headers = (token?: string): Record<string, string> => ({ 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) });
@@ -134,8 +141,22 @@ export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projec
     throw new FirestoreError(res.status, message, reason);
   }
 
-  return {
-    async get(path, token) {
+  const api: FirestoreRestTx = {
+    async beginTransaction(token) {
+      const res = await fetch(`${base}:beginTransaction`, { method: 'POST', headers: headers(token), body: JSON.stringify({ options: { readWrite: {} } }) });
+      if (!res.ok) return fail(res);
+      const b = (await res.json()) as { transaction?: string };
+      if (!b.transaction) throw new FirestoreError(500, 'Firestore did not start a transaction.');
+      return b.transaction;
+    },
+
+    async rollback(transaction, token) {
+      await fetch(`${base}:rollback`, { method: 'POST', headers: headers(token), body: JSON.stringify({ transaction }) }).catch(() => null);
+    },
+
+    async get(path, token, transaction) {
+      // inside a transaction, read through batchGet (a GET with ?transaction= hangs on the emulator)
+      if (transaction) return (await api.batchGet([path], token, transaction)).get(path) ?? null;
       const res = await fetch(`${base}/${path}`, { headers: headers(token) });
       if (res.status === 404) return null;
       if (!res.ok) return fail(res);
@@ -143,7 +164,7 @@ export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projec
       return { id: idOf(d.name), data: fromFields(d.fields || {}) };
     },
 
-    async query(q, token) {
+    async query(q, token, transaction) {
       const structuredQuery: Record<string, unknown> = { from: [{ collectionId: q.collection }] };
       if (q.where?.length) {
         const filters = q.where.map((w) => {
@@ -156,16 +177,20 @@ export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projec
       if (q.startAfter !== undefined) structuredQuery.startAt = { values: [toValue(q.startAfter)], before: false };
       if (q.offset) structuredQuery.offset = q.offset;
       if (q.limit) structuredQuery.limit = q.limit;
-      const res = await fetch(`${base}:runQuery`, { method: 'POST', headers: headers(token), body: JSON.stringify({ structuredQuery }) });
+      const res = await fetch(`${base}:runQuery`, { method: 'POST', headers: headers(token), body: JSON.stringify({ structuredQuery, ...(transaction ? { transaction } : {}) }) });
       if (!res.ok) return fail(res);
       const rows = (await res.json()) as { document?: { name: string; fields?: Record<string, FsValue> } }[];
       return rows.filter((r) => r.document).map((r) => ({ id: idOf(r.document!.name), data: fromFields(r.document!.fields || {}) }));
     },
 
-    async batchGet(paths, token) {
+    async batchGet(paths, token, transaction) {
       const out = new Map<string, Doc | null>();
       if (!paths.length) return out;
-      const res = await fetch(`${base}:batchGet`, { method: 'POST', headers: headers(token), body: JSON.stringify({ documents: paths.map((p) => `${root}/${p}`) }) });
+      const res = await fetch(`${base}:batchGet`, {
+        method: 'POST',
+        headers: headers(token),
+        body: JSON.stringify({ documents: paths.map((p) => `${root}/${p}`), ...(transaction ? { transaction } : {}) }),
+      });
       if (!res.ok) return fail(res);
       const rows = (await res.json()) as { found?: { name: string; fields?: Record<string, FsValue> }; missing?: string }[];
       for (const r of rows) {
@@ -175,8 +200,8 @@ export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projec
       return out;
     },
 
-    async commit(ops, token) {
-      if (!ops.length) return;
+    async commit(ops, token, transaction) {
+      if (!ops.length && !transaction) return;
       if (ops.length > COMMIT_MAX) throw new Error(`commit() takes at most ${COMMIT_MAX} writes`);
       const writes = ops.map((op) => {
         const name = `${root}/${op.path}`;
@@ -188,8 +213,9 @@ export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projec
         if (op.serverTime?.length) w.updateTransforms = op.serverTime.map((fieldPath) => ({ fieldPath, setToServerValue: 'REQUEST_TIME' }));
         return w;
       });
-      const res = await fetch(`${base}:commit`, { method: 'POST', headers: headers(token), body: JSON.stringify({ writes }) });
+      const res = await fetch(`${base}:commit`, { method: 'POST', headers: headers(token), body: JSON.stringify({ writes, ...(transaction ? { transaction } : {}) }) });
       if (!res.ok) return fail(res);
     },
   };
+  return api;
 }
