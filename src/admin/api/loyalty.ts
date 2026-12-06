@@ -21,6 +21,8 @@ import {
   defaultSettings,
   type AuditEntry,
   type EarnResult,
+  type InvoiceShare,
+  type InvoiceShareCreated,
   type LedgerEntry,
   type LoyaltySettings,
   type Lot,
@@ -42,7 +44,7 @@ const guard = <A extends unknown[], R>(fn: (...args: A) => Promise<R>) => (USING
 
 /** POST to the Worker as the signed-in owner; its messages are written for the owner. */
 async function worker<T>(path: string, body: unknown = {}): Promise<T> {
-  if (!workerUrl) throw new ApiError(503, 'The rewards service is not set up yet (VITE_WORKER_URL / VITE_INSTAGRAM_API_URL is empty).');
+  if (!workerUrl) throw new ApiError(503, 'The rewards service is not set up yet: VITE_WORKER_URL (the Rewards Worker address) is empty in this build.');
   const user = firebase().auth.currentUser;
   if (!user) throw new ApiError(401, 'Your session has expired. Please sign in again.');
   let res: Response;
@@ -115,6 +117,10 @@ export const loyaltyApi = {
     /** Earn coins for a fully paid invoice (the Worker checks payment and completion; safe to repeat). */
     process: guard((invoiceId: string, linkCustomerId?: string | null) => worker<EarnResult>('/loyalty/invoices/process', { invoiceId, linkCustomerId: linkCustomerId || null })),
     earning: guard((invoiceId: string) => one<LedgerEntry>('loyaltyTransactions', `earn_${invoiceId}`)),
+    /** A private customer link (the token is returned once and never stored). */
+    share: guard((invoiceId: string, days: number) => worker<InvoiceShareCreated>('/loyalty/invoices/share', { invoiceId, days })),
+    revokeShare: guard((id: string, reason = '') => worker<{ id: string; revoked: true }>('/loyalty/invoices/share/revoke', { id, reason })),
+    shares: guard(async (invoiceId: string) => (await rows<InvoiceShare>('invoiceShares', where('invoiceId', '==', invoiceId), limit(100))).sort((a, b) => b.createdAt.localeCompare(a.createdAt))),
   },
 
   redemptions: {

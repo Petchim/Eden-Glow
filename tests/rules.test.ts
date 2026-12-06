@@ -114,3 +114,88 @@ describe('the owner', () => {
     await assertSucceeds(deleteDoc(doc(owner(), 'expenses', 'e1')));
   });
 });
+
+/* ---------- private invoice links, WhatsApp click-to-chat (new collections) ---------- */
+const BOT = 'loyalty-bot-uid';
+const bot = () => env.authenticatedContext(BOT).firestore();
+const share = (over = {}) => ({
+  invoiceId: 'i1', customerId: 'c1', createdAt: '2026-12-01T00:00:00Z', expiresAt: '2026-12-31T00:00:00Z', createdBy: OWNER,
+  revoked: false, revokedAt: null, revokedBy: null, revokeReason: '', ...over,
+});
+const SHARE_ID = 'a'.repeat(64);
+const logEntry = (over = {}) => ({
+  customerId: 'c1', phone: '919000000001', type: 'INVOICE', relatedType: 'invoice', relatedId: 'i1', message: 'Hello',
+  status: 'WHATSAPP_OPENED_NOT_CONFIRMED', channel: 'wa.me', adminUid: OWNER, createdAt: serverTimestamp(), ...over,
+});
+
+describe('customer data stays private (private links are served by the Worker, never by the browser)', () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'loyaltyBots', BOT), { note: 'bot' });
+      await setDoc(doc(ctx.firestore(), 'invoiceShares', SHARE_ID), share());
+    });
+  });
+  it('visitors and other signed-in users cannot read invoices, payments, customers or invoice links', async () => {
+    for (const db of [visitor(), stranger()]) {
+      await assertFails(getDoc(doc(db, 'invoices', 'i1')));
+      await assertFails(getDocs(collection(db, 'payments')));
+      await assertFails(getDoc(doc(db, 'customers', 'c1')));
+      await assertFails(getDoc(doc(db, 'invoiceShares', SHARE_ID)));
+      await assertFails(getDocs(collection(db, 'invoiceShares')));
+      await assertFails(setDoc(doc(db, 'invoiceShares', 'b'.repeat(64)), share()));
+    }
+  });
+  it('the Loyalty Bot can read billing records but never change them', async () => {
+    await assertSucceeds(getDoc(doc(bot(), 'invoices', 'i1')));
+    await assertSucceeds(getDocs(query(collection(bot(), 'payments'), where('invoiceId', '==', 'i1'))));
+    await assertSucceeds(getDoc(doc(bot(), 'customers', 'c1')));
+    await assertSucceeds(getDoc(doc(bot(), 'settings', 'studio')));
+    await assertFails(getDoc(doc(bot(), 'settings', 'other')));
+    await assertFails(updateDoc(doc(bot(), 'invoices', 'i1'), { paid: 800 }));
+    await assertFails(updateDoc(doc(bot(), 'customers', 'c1'), { name: 'Changed' }));
+    await assertFails(addDoc(collection(bot(), 'payments'), { invoiceId: 'i1', amount: 1, method: 'cash', reference: '', at: 'x', createdAt: serverTimestamp() }));
+  });
+  it('only the bot writes invoice links; the owner can only read them', async () => {
+    await assertSucceeds(getDoc(doc(owner(), 'invoiceShares', SHARE_ID)));
+    await assertFails(setDoc(doc(owner(), 'invoiceShares', 'b'.repeat(64)), share()));
+    await assertFails(updateDoc(doc(owner(), 'invoiceShares', SHARE_ID), { revoked: true }));
+    await assertSucceeds(setDoc(doc(bot(), 'invoiceShares', 'b'.repeat(64)), share()));
+    await assertFails(setDoc(doc(bot(), 'invoiceShares', 'not-a-hash'), share()));
+    await assertFails(setDoc(doc(bot(), 'invoiceShares', 'c'.repeat(64)), share({ revoked: true })));
+    await assertFails(setDoc(doc(bot(), 'invoiceShares', 'd'.repeat(64)), share({ token: 'secret' })));
+  });
+  it('a link can only be revoked (one way), never re-pointed or extended', async () => {
+    await assertFails(updateDoc(doc(bot(), 'invoiceShares', SHARE_ID), { invoiceId: 'other' }));
+    await assertFails(updateDoc(doc(bot(), 'invoiceShares', SHARE_ID), { expiresAt: '2099-01-01T00:00:00Z' }));
+    await assertSucceeds(updateDoc(doc(bot(), 'invoiceShares', SHARE_ID), { revoked: true, revokedAt: 'now', revokedBy: OWNER, revokeReason: 'sent to wrong number' }));
+    await assertFails(updateDoc(doc(bot(), 'invoiceShares', SHARE_ID), { revoked: false }));
+    await assertFails(deleteDoc(doc(bot(), 'invoiceShares', SHARE_ID)));
+  });
+});
+
+describe('WhatsApp templates and activity log (admin only)', () => {
+  it('only the owner edits templates, for known message types', async () => {
+    const t = (uid: string, body = 'Hello {{customerName}}') => ({ body, updatedBy: uid, updatedAt: serverTimestamp() });
+    await assertSucceeds(setDoc(doc(owner(), 'notificationTemplates', 'INVOICE'), t(OWNER)));
+    await assertSucceeds(getDoc(doc(owner(), 'notificationTemplates', 'INVOICE')));
+    await assertFails(setDoc(doc(owner(), 'notificationTemplates', 'MARKETING'), t(OWNER)));
+    await assertFails(setDoc(doc(owner(), 'notificationTemplates', 'INVOICE'), t(OWNER, '')));
+    await assertFails(setDoc(doc(owner(), 'notificationTemplates', 'INVOICE'), t('someone-else')));
+    await assertFails(setDoc(doc(stranger(), 'notificationTemplates', 'INVOICE'), t('someone-else')));
+    await assertFails(getDoc(doc(visitor(), 'notificationTemplates', 'INVOICE')));
+    await assertFails(deleteDoc(doc(owner(), 'notificationTemplates', 'INVOICE')));
+  });
+  it('the log is append-only and can never claim a message was sent or delivered', async () => {
+    const ref = await assertSucceeds(addDoc(collection(owner(), 'notificationLog'), logEntry()));
+    await assertSucceeds(getDocs(query(collection(owner(), 'notificationLog'), where('relatedId', '==', 'i1'))));
+    for (const status of ['SENT', 'DELIVERED', 'READ']) await assertFails(addDoc(collection(owner(), 'notificationLog'), logEntry({ status })));
+    await assertFails(addDoc(collection(owner(), 'notificationLog'), logEntry({ adminUid: 'someone-else' })));
+    await assertFails(addDoc(collection(owner(), 'notificationLog'), logEntry({ phone: '+91 90000' })));
+    await assertFails(addDoc(collection(owner(), 'notificationLog'), logEntry({ createdAt: '2020-01-01' })));
+    await assertFails(addDoc(collection(owner(), 'notificationLog'), logEntry({ extra: 1 })));
+    await assertFails(updateDoc(doc(owner(), 'notificationLog', ref.id), { status: 'SENT' }));
+    await assertFails(deleteDoc(doc(owner(), 'notificationLog', ref.id)));
+    await assertFails(addDoc(collection(stranger(), 'notificationLog'), logEntry({ adminUid: 'someone-else' })));
+    await assertFails(getDocs(collection(stranger(), 'notificationLog')));
+  });
+});

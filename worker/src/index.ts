@@ -9,8 +9,10 @@
      POST /instagram/disconnect
      POST /instagram/sync            { retryOf?, full? }  "Sync now" / "Retry"
      POST /gallery/revalidate        { ids (≤5), refreshLinks? } after admin changes
-   Eden Glow Rewards: POST /loyalty/* (owner only) and the WhatsApp
-   webhook /whatsapp/webhook — see loyalty/routes.ts.
+   Eden Glow Rewards (separate module, own config LOYALTY_*; it never uses
+   the Instagram settings): POST /loyalty/* (owner only), the customer's
+   private invoice link POST /bill/view (site origins only) and the
+   WhatsApp webhook /whatsapp/webhook — see loyalty/routes.ts.
    Instagram redirect:
      GET  /instagram/callback        ?code&state
    Cron (wrangler.toml): every 5 minutes → engine.cronTick (incremental
@@ -21,7 +23,7 @@ import { createBudget, type Budget } from './budget.js';
 import { emulatorHosts, OAUTH_CONFIG, SYNC_CONFIG, missingConfig, type Env } from './env.js';
 import { adminCors, errorResponse, HttpError, json, PUBLIC_CORS, readJson, SECURITY_HEADERS } from './http.js';
 import { localDiag, requireOwner } from './auth/ownerAuth.js';
-import { loyaltyCron, loyaltyError, loyaltyRoute, whatsappWebhook } from './loyalty/routes.js';
+import { billRoute, loyaltyCron, loyaltyError, loyaltyRoute, whatsappWebhook } from './loyalty/routes.js';
 import { createFirestoreRest } from './firestore/rest.js';
 import { botSession, type BotSession } from './firestore/botSession.js';
 import { createRestRepo } from './firestore/galleryRepo.js';
@@ -196,6 +198,13 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     }
     if (path === '/instagram/callback' && request.method === 'GET') return await callback(request, env);
     if (path === '/whatsapp/webhook') return await whatsappWebhook(request, env);
+    if (path === '/bill/view') {
+      const cors = adminCors(request, env.ADMIN_ORIGINS || '');
+      if (!cors) return json({ error: { code: 'forbidden-origin', message: 'Not allowed.' } }, 403);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+      if (request.method !== 'POST') throw new HttpError(405, 'method', 'Method not allowed.');
+      return await billRoute(request, env, cors);
+    }
     if (path.startsWith('/loyalty/')) {
       const cors = adminCors(request, env.ADMIN_ORIGINS || '');
       if (!cors) return json({ error: { code: 'forbidden-origin', message: 'This website is not allowed to use the rewards service.' } }, 403);

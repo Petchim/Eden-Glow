@@ -7,6 +7,10 @@ import { api, oneOf, type AppointmentView, type CustomerListQuery } from '../api
 import type { Customer } from '../../types/models.ts';
 import { useAction, useAdminTitle, useApi, useDebounced } from '../hooks.ts';
 import { fmtDate, fmtTime, money, num } from '../lib/format.ts';
+import { loyaltyApi } from '../api/loyalty.ts';
+import WhatsAppSend from '../components/WhatsAppSend.tsx';
+import WhatsAppHistory from '../components/WhatsAppHistory.tsx';
+import type { WaType, WaVars } from '../lib/whatsappLink.ts';
 
 const TABS = ['Overview', 'Appointments', 'Invoices', 'Notes'] as const;
 type Tab = (typeof TABS)[number];
@@ -25,6 +29,7 @@ function Detail({ id, version }: { id: string; version: number }) {
   const [notes, setNotes] = useState('');
   const [editNotes, setEditNotes] = useState(false);
   const save = useAction();
+  const [waVersion, setWaVersion] = useState(0);
   useEffect(() => {
     setTab('Overview');
     setEditNotes(false);
@@ -41,6 +46,17 @@ function Detail({ id, version }: { id: string; version: number }) {
       setData({ ...c, notes: r.notes });
       setEditNotes(false);
     }
+  };
+
+  const nextAppt = [...c.appointments].filter((a) => a.status === 'upcoming').sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))[0];
+  const waTypes: WaType[] = [...(loyaltyApi.available ? (['REWARDS'] as const) : []), ...(nextAppt ? (['APPOINTMENT_CONFIRMATION'] as const) : [])];
+  const waVars = async (type: WaType): Promise<WaVars> => {
+    if (type === 'APPOINTMENT_CONFIRMATION' && nextAppt)
+      return { customerName: c.name, serviceName: nextAppt.services.map((x) => x.name).join(', '), appointmentDate: fmtDate(nextAppt.date), appointmentTime: fmtTime(nextAppt.time) };
+    // rewards: the latest coins earned and the balance, read from the ledger (never typed in)
+    const [member, ledger] = await Promise.all([loyaltyApi.members.get(c.id), loyaltyApi.members.ledger(c.id, 50)]);
+    const lastEarn = ledger.find((t) => t.type === 'EARN' && t.amount > 0);
+    return { customerName: c.name, rewardCoins: lastEarn?.amount, availableCoins: member?.balance ?? 0 };
   };
 
   const stats: { icon: AIconName; label: string; value: string | number }[] = [
@@ -115,6 +131,24 @@ function Detail({ id, version }: { id: string; version: number }) {
           <Link to={`/admin/invoices/new?customer=${c.id}`} className="ad-btn ad-btn--primary ad-btn--block ad-mt">
             <AIcon name="plus" size={18} /> Create Bill for {c.name.split(' ')[0]}
           </Link>
+          {waTypes.length > 0 && (
+            <>
+              <WhatsAppSend
+                customer={{ id: c.id, name: c.name, phone: c.phone }}
+                types={waTypes}
+                relatedType="customer"
+                relatedId={c.id}
+                relatedFor={(t) => (t === 'APPOINTMENT_CONFIRMATION' && nextAppt ? { relatedType: 'appointment', relatedId: nextAppt.id } : null)}
+                vars={waVars}
+                className="ad-btn ad-btn--ghost ad-btn--block ad-mt"
+                onOpened={() => setWaVersion((v) => v + 1)}
+              />
+              <div className="ad-sub-head">
+                <h4>WhatsApp History</h4>
+              </div>
+              <WhatsAppHistory by={{ customerId: c.id }} version={waVersion} />
+            </>
+          )}
         </>
       )}
       {tab === 'Appointments' && <ApptList list={c.appointments} />}

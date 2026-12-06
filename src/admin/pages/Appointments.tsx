@@ -5,6 +5,7 @@ import { Avatar, Card, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Sear
 import { api, isOneOf, oneOf, type AppointmentInput, type AppointmentView, type FieldErrors } from '../api/index.ts';
 import type { AppointmentStatus, Customer } from '../../types/models.ts';
 import { useAction, useAdminTitle, useApi, useDebounced } from '../hooks.ts';
+import WhatsAppSend from '../components/WhatsAppSend.tsx';
 import { APPT_STATUS_LABEL, addDays, fmtDate, fmtLongDate, fmtTime, money, parseDate, today } from '../lib/format.ts';
 
 // The label map lists every status, in display order.
@@ -285,6 +286,17 @@ export default function Appointments() {
                             Create Bill
                           </Link>
                         )
+                      )}
+                      {a.customerPhone && a.status !== 'cancelled' && a.status !== 'no_show' && (
+                        <WhatsAppSend
+                          customer={{ id: a.customerId || null, name: a.customerName, phone: a.customerPhone }}
+                          types={['APPOINTMENT_CONFIRMATION']}
+                          relatedType="appointment"
+                          relatedId={a.id}
+                          vars={() => ({ customerName: a.customerName, serviceName: a.services.map((x) => x.name).join(', '), appointmentDate: fmtDate(a.date), appointmentTime: fmtTime(a.time) })}
+                          label="WhatsApp"
+                          className="ad-btn ad-btn--ghost ad-btn--sm"
+                        />
                       )}
                       <button type="button" className="ad-icon-btn" onClick={() => setEdit(a)} aria-label={`Edit appointment for ${a.customerName}`}>
                         <AIcon name="edit" size={17} />

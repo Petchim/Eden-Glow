@@ -15,6 +15,10 @@
      /loyalty/referrals/reject       { customerId, reason }
      /loyalty/outbox/retry           { id }
      /loyalty/jobs/run               run expiry/reminders/outbox now
+     /loyalty/invoices/share         { invoiceId, days }   private customer link (token shown once)
+     /loyalty/invoices/share/revoke  { id, reason? }
+   Public (site origins only), see invoiceShare.ts:
+     POST /bill/view                 { token }
    Meta (signature-checked):
      GET/POST /whatsapp/webhook
    Browsers never send coin amounts that are trusted: every amount is
@@ -29,6 +33,7 @@ import { botSession, BotSignInError, loyaltyBot } from '../firestore/botSession.
 import { importKey } from '../instagram/tokenCrypto.js';
 import { K } from '../store/kv.js';
 import * as L from './ledger.js';
+import { createShare, revokeShare, viewShare } from './invoiceShare.js';
 import { RuleError, type RedemptionAction } from './model.js';
 import { parseWebhook, sendWhatsApp, sha256Hex, validSignature, webhookConfigured, whatsappConfigured, WhatsAppError } from './whatsapp.js';
 
@@ -111,6 +116,10 @@ export async function loyaltyRoute(request: Request, env: Env, path: string, cor
       return json(await L.rejectReferral(d, actor, str(body.customerId), str(body.reason)), 200, cors);
     case '/loyalty/outbox/retry':
       return json(await retryOutbox(d, actor, str(body.id)), 200, cors);
+    case '/loyalty/invoices/share':
+      return json(await createShare(d, actor, str(body.invoiceId), body.days), 200, cors);
+    case '/loyalty/invoices/share/revoke':
+      return json(await revokeShare(d, actor, str(body.id), str(body.reason)), 200, cors);
     case '/loyalty/jobs/run': {
       const job = await L.dailyJob(d, 4);
       const outbox = await processOutbox(env, d, budget, 3);
@@ -255,4 +264,19 @@ export async function loyaltyCron(env: Env, now = Date.now()): Promise<unknown> 
   }
   result.outbox = await processOutbox(env, d, budget, 5).catch((e) => ({ error: e instanceof Error ? e.name : 'unknown' }));
   return result;
+}
+
+/* ---------------- public: a customer's private invoice link ---------------- */
+export async function billRoute(request: Request, env: Env, cors: Record<string, string>): Promise<Response> {
+  try {
+    if (missingConfig(env, LOYALTY_CONFIG).length) throw new HttpError(503, 'unavailable', 'Invoices cannot be shown right now. Please try again later.');
+    const body = await readJson<{ token?: unknown }>(request, 1024);
+    const d = loyaltyDeps(env, createBudget());
+    return json(await viewShare(d, body.token), 200, { ...cors, 'X-Robots-Tag': 'noindex, nofollow' });
+  } catch (e) {
+    // customers only ever see a short, generic message (never configuration details)
+    if (e instanceof HttpError && e.status < 500) return errorResponse(e, cors);
+    if (!(e instanceof HttpError)) console.error('Invoice link failed', e instanceof Error ? e.name : 'unknown');
+    return errorResponse(new HttpError(503, 'unavailable', 'Invoices cannot be shown right now. Please try again later.'), cors);
+  }
 }

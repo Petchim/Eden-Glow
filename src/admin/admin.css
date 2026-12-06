@@ -3,7 +3,7 @@
    Everything is prefixed `ad-` and only loads with the admin chunk,
    so the public site's styles are untouched.
    ===================================================================== */
-.ad-shell, .ad-login, .ad-modal-bg {
+.ad-shell, .ad-login, .ad-modal-bg, .ad-public {
   --ad-wine: #7a1830;
   --ad-wine-2: #8f203a;
   --ad-wine-deep: #4f0d1d;
@@ -676,7 +676,8 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
 @media print {
   @page { size: A4; margin: 12mm; }
   body.is-admin { background: #fff; }
-  .ad-side, .ad-top, .ad-scrim, .ad-ph, .ad-inv-side, .skip-link, .ad-report-filters { display: none !important; }
+  .ad-side, .ad-top, .ad-scrim, .ad-ph, .ad-inv-side, .skip-link, .ad-report-filters, .ad-public-bar .ad-row-actions, .ad-public-foot { display: none !important; }
+  .ad-public { padding: 0 !important; }
   .ad-body { margin: 0 !important; }
   .ad-main { padding: 0 !important; }
   .ad-inv-layout { display: block; }
@@ -799,3 +800,19 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
 .ad-rw-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--ad-ivory); padding: 1px 6px; border-radius: 6px; }
 .ad-rw-wrap { white-space: normal; word-break: break-word; max-width: 420px; }
 @media (max-width: 900px) { .ad-rw-split { grid-template-columns: 1fr; } }
+
+/* ---------- customer's private invoice page (/bill#token) ---------- */
+.ad-public { min-height: 100vh; background: var(--ad-blush); color: var(--ad-ink, #3a1f1f); padding: 24px 16px 40px; }
+.ad-public-wrap { max-width: 920px; margin: 0 auto; display: grid; gap: 18px; }
+.ad-public-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.ad-public-title { margin: 0; font-size: 20px; display: flex; align-items: center; gap: 8px; color: var(--ad-wine); }
+.ad-public-sub { margin: 18px 0 8px; font-size: 15px; }
+.ad-public-msg { padding: 22px; text-align: center; }
+.ad-public-gap { margin-top: 12px; }
+.ad-public-rewards { padding: 20px; }
+.ad-public-foot { text-align: center; font-size: 13px; }
+@media (max-width: 600px) {
+  .ad-public { padding: 14px 8px 28px; }
+  .ad-public-bar .ad-row-actions { width: 100%; }
+  .ad-public-bar .ad-btn { flex: 1; justify-content: center; }
+}

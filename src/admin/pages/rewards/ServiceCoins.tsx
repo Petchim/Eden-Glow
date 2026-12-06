@@ -53,7 +53,7 @@ export default function ServiceCoins() {
       const next = { ...f };
       for (const s of data?.services || []) {
         const hit = SUGGESTED.find(([re]) => re.test(s.name));
-        if (hit && !(data?.settings.serviceCoins[s.id]?.coins)) next[s.id] = { coins: hit[1], enabled: true };
+        if (hit && !(data?.settings.serviceCoins[s.id]?.coins)) next[s.id] = { ...data?.settings.serviceCoins[s.id], coins: hit[1], enabled: true };
       }
       return next;
     });

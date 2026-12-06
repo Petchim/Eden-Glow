@@ -1,7 +1,35 @@
 /* Builds a real A4 PDF from invoice data (text, not a screenshot). jsPDF loads only when needed. */
 import { BUSINESS, hasEmail, hasPhone, locationLine } from '../../config/business.ts';
 import { PAYMENT_STATUS_LABEL, fmtDate, fmtDateTime, fmtTime, methodLabel } from './format.ts';
-import type { InvoiceDetail } from '../api/index.ts';
+import type { PaymentStatus } from '../../types/models.ts';
+import type { jsPDF as JsPdf } from 'jspdf';
+
+/** What a bill needs; the admin invoice and the customer's private page both fit it. */
+export interface PdfInvoice {
+  number: string | null;
+  date: string;
+  customerName: string;
+  customer?: { phone?: string; email?: string } | null;
+  walkIn?: { phone?: string } | null;
+  appointment?: { time: string } | null;
+  paymentStatus: PaymentStatus | string;
+  items: { name: string; durationMin: number | null; price: number; qty: number; discount: number }[];
+  subtotal: number;
+  discount: number;
+  discountReason: string;
+  taxLabel: string;
+  taxRate: number;
+  tax: number;
+  total: number;
+  paid: number;
+  balance: number;
+  notes: string;
+  payments: { at: string; method: string; reference?: string; amount: number }[];
+}
+export interface PdfExtras {
+  /** e.g. "50" or "50 (credited when fully paid)"; omitted when null. */
+  rewardCoins?: string | null;
+}
 
 type RGB = [r: number, g: number, b: number];
 
@@ -11,7 +39,13 @@ const WINE: RGB = [122, 24, 48];
 const INK: RGB = [58, 31, 31];
 const MUTED: RGB = [125, 100, 98];
 
-export async function downloadInvoicePdf(inv: InvoiceDetail, footer: string): Promise<void> {
+export async function downloadInvoicePdf(inv: PdfInvoice, footer: string, extras: PdfExtras = {}): Promise<void> {
+  const doc = await buildInvoicePdf(inv, footer, extras);
+  doc.save(`${inv.number || 'invoice'}.pdf`);
+}
+
+/** The A4 bill as a jsPDF document (saved by downloadInvoicePdf; tests read it). */
+export async function buildInvoicePdf(inv: PdfInvoice, footer: string, extras: PdfExtras = {}): Promise<JsPdf> {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const W = 210;
@@ -62,7 +96,7 @@ export async function downloadInvoicePdf(inv: InvoiceDetail, footer: string): Pr
   if (inv.appointment) doc.text('APPOINTMENT', 160, y + 14);
   doc.setTextColor(...INK);
   doc.setFontSize(10);
-  doc.text(PAYMENT_STATUS_LABEL[inv.paymentStatus], 110, y + 19);
+  doc.text(PAYMENT_STATUS_LABEL[inv.paymentStatus as PaymentStatus] || String(inv.paymentStatus), 110, y + 19);
   if (inv.appointment) doc.text(fmtTime(inv.appointment.time), 160, y + 19);
   y += 30;
 
@@ -88,7 +122,7 @@ export async function downloadInvoicePdf(inv: InvoiceDetail, footer: string): Pr
     }
     doc.text(String(i + 1), cols[0], y);
     doc.text((doc.splitTextToSize(l.name, 80) as string[])[0], cols[1], y);
-    doc.text(`${l.durationMin} mins`, cols[2], y);
+    doc.text(l.durationMin ? `${l.durationMin} mins` : '-', cols[2], y);
     doc.text(rs(l.price), cols[3], y, { align: 'right' });
     doc.text(String(l.qty), cols[4] + 2, y);
     doc.text(rs(l.price * l.qty - (l.discount || 0)), cols[5], y, { align: 'right' });
@@ -123,7 +157,14 @@ export async function downloadInvoicePdf(inv: InvoiceDetail, footer: string): Pr
   row('Total Amount', rs(inv.total), true);
   doc.setTextColor(...INK);
   row('Paid', rs(inv.paid));
-  if (inv.balance > 0) row('Balance due', rs(inv.balance), true);
+  row('Balance due', rs(inv.balance), inv.balance > 0);
+  const methods = [...new Set(inv.payments.map((p) => methodLabel(p.method)))].join(', ');
+  if (methods) row('Payment method', methods);
+  if (extras.rewardCoins) {
+    doc.setTextColor(...WINE);
+    row('Reward coins', extras.rewardCoins.replace(' (credited when fully paid)', ' (on full payment)'));
+    doc.setTextColor(...INK);
+  }
 
   doc.setFont('helvetica', 'normal');
   if (inv.payments.length) {
@@ -158,5 +199,5 @@ export async function downloadInvoicePdf(inv: InvoiceDetail, footer: string): Pr
   doc.setTextColor(...INK);
   (doc.splitTextToSize(footer, 110) as string[]).forEach((l, i) => doc.text(l, M, y + 6 + i * 4.5));
 
-  doc.save(`${inv.number}.pdf`);
+  return doc;
 }

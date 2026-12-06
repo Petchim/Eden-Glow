@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import AIcon, { type AIconName } from '../components/AIcon.tsx';
-import AdminLogo, { Blossom } from '../components/AdminLogo.tsx';
+import AIcon from '../components/AIcon.tsx';
 import { Avatar, Badge, Card, ErrorNote, Field, Loading, Modal, PageHeader } from '../components/ui.tsx';
-import { BUSINESS, hasEmail, hasInstagram, hasPhone, locationLine, siteUrl } from '../../config/business.ts';
 import { api, newIdempotencyKey, type InvoiceDetail as Invoice, type InvoiceView } from '../api/index.ts';
-import { useAction, useAdminTitle, useApi } from '../hooks.ts';
-import { PAYMENT_METHODS, fmtDate, fmtDateTime, fmtTime, methodLabel, money, num } from '../lib/format.ts';
+import { loyaltyApi } from '../api/loyalty.ts';
+import { asApiError, useAction, useAdminTitle, useApi } from '../hooks.ts';
+import { PAYMENT_METHODS, PAYMENT_STATUS_LABEL, fmtDate, fmtDateTime, methodLabel, money } from '../lib/format.ts';
 import { downloadInvoicePdf } from '../lib/invoicePdf.ts';
+import { invoiceLinkUrl } from '../lib/loyalty.ts';
+import { amount, type WaType, type WaVars } from '../lib/whatsappLink.ts';
 import InvoiceRewards from '../components/InvoiceRewards.tsx';
+import InvoicePaper from '../components/InvoicePaper.tsx';
+import InvoiceLinkCard, { type CreatedLink } from '../components/InvoiceLinkCard.tsx';
+import WhatsAppSend from '../components/WhatsAppSend.tsx';
+import WhatsAppHistory from '../components/WhatsAppHistory.tsx';
+import { coinsText, useInvoiceCoins } from '../components/useInvoiceCoins.ts';
 
 interface PaymentModalProps {
   inv: Pick<Invoice, 'id' | 'balance'>;
@@ -85,6 +91,14 @@ export default function InvoiceDetail() {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [menu, setMenu] = useState(false);
   const noteAction = useAction();
+  const [coinsVersion, setCoinsVersion] = useState(0);
+  const coins = useInvoiceCoins(inv && inv.status === 'issued' ? inv : null, coinsVersion + (inv?.paid ?? 0));
+  // a private link made on this visit (its token cannot be read back later)
+  const [link, setLink] = useState<CreatedLink | null>(null);
+  const [linkVersion, setLinkVersion] = useState(0);
+  const [linkErr, setLinkErr] = useState<string | null>(null);
+  const [waVersion, setWaVersion] = useState(0);
+  useEffect(() => setLink(null), [id]);
 
   useEffect(() => {
     if (inv?.status === 'draft') nav(`/admin/invoices/new?draft=${inv.id}`, { replace: true });
@@ -97,23 +111,45 @@ export default function InvoiceDetail() {
 
   const footer = settings.data?.invoiceFooter || 'Thank you for choosing Eden Glow Studio. We look forward to serving you again.';
   const cust: { phone?: string; email?: string } = inv.customer || inv.walkIn || {};
-  const lastPay = inv.payments[inv.payments.length - 1];
-  type ContactLine = { icon: AIconName; text: string };
-  const contactLines: (ContactLine | false | 0 | '')[] = [
-    (BUSINESS.address.length || locationLine()) && { icon: 'pin', text: BUSINESS.address.length ? BUSINESS.address.join(', ') : locationLine() },
-    hasPhone() && { icon: 'phone', text: BUSINESS.phoneDisplay || BUSINESS.phone },
-    hasEmail() && { icon: 'mail', text: BUSINESS.email },
-    siteUrl() && { icon: 'search', text: siteUrl().replace(/^https:\/\//, '') },
-  ];
-  const contact = contactLines.filter((c): c is ContactLine => !!c);
   const share = `Hello ${inv.customerName}, here is your Eden Glow Studio invoice ${inv.number} dated ${fmtDate(inv.date)}. Total ${money(inv.total)}, paid ${money(inv.paid)}${inv.balance ? `, balance ${money(inv.balance)}` : ''}. Thank you!`;
-  const phoneDigits = (cust.phone || '').replace(/\D/g, '');
-  const waTo = phoneDigits.length === 10 ? `91${phoneDigits}` : phoneDigits;
+  const rewardCoins = coinsText(coins.data);
+
+  const createLink = async (days: number): Promise<CreatedLink> => {
+    const r = await loyaltyApi.invoices.share(inv.id, days);
+    const made = { url: invoiceLinkUrl(window.location.origin, r.token), expiresAt: r.expiresAt };
+    setLink(made);
+    setLinkVersion((v) => v + 1);
+    return made;
+  };
+  const waTypes: WaType[] = ['INVOICE', ...(inv.balance > 0 ? (['PAYMENT_REMINDER'] as const) : []), ...(inv.customerId && coins.data?.status === 'credited' ? (['REWARDS'] as const) : [])];
+  const waVars = async (type: WaType): Promise<WaVars> => {
+    const base: WaVars = {
+      customerName: inv.customerName,
+      invoiceNumber: inv.number,
+      totalAmount: amount(inv.total),
+      paidAmount: amount(inv.paid),
+      balanceDue: amount(inv.balance),
+      paymentStatus: PAYMENT_STATUS_LABEL[inv.paymentStatus],
+      rewardCoins: type === 'REWARDS' ? coins.data?.coins : rewardCoins ?? '0',
+      availableCoins: coins.data?.available,
+    };
+    if ((type === 'INVOICE' || type === 'PAYMENT_REMINDER') && loyaltyApi.available) {
+      // the private link: reuse the one made on this visit, otherwise make one (30 days)
+      try {
+        base.invoiceLink = (link ?? (await createLink(30))).url;
+        setLinkErr(null);
+      } catch (e) {
+        // the message still works without the link line
+        setLinkErr(`No private link was added: ${asApiError(e).message}`);
+      }
+    }
+    return base;
+  };
 
   const pdf = async () => {
     setPdfBusy(true);
     try {
-      await downloadInvoicePdf(inv, footer);
+      await downloadInvoicePdf(inv, footer, { rewardCoins });
     } finally {
       setPdfBusy(false);
       setMenu(false);
@@ -164,145 +200,7 @@ export default function InvoiceDetail() {
       />
 
       <div className="ad-inv-layout">
-        <article className="ad-paper" aria-label={`Invoice ${inv.number}`}>
-          <Blossom className="ad-paper-blossom ad-paper-blossom--l" />
-          <Blossom className="ad-paper-blossom ad-paper-blossom--r" />
-          <header className="ad-paper-head">
-            <AdminLogo tagline="BEAUTY · CARE · CONFIDENCE" className="ad-logo--paper" />
-            {contact.length > 0 && (
-              <ul className="ad-paper-contact">
-                {contact.map((c) => (
-                  <li key={c.icon}>
-                    <AIcon name={c.icon} size={16} />
-                    {c.text}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </header>
-
-          <div className="ad-paper-meta">
-            <div>
-              <p className="ad-cap">Invoice To</p>
-              <div className="ad-person">
-                <Avatar name={inv.customerName} size={56} />
-                <span className="ad-row-main">
-                  <b className="ad-paper-name">{inv.customerName}</b>
-                  {cust.phone && <small>{cust.phone}</small>}
-                  {cust.email && <small>{cust.email}</small>}
-                </span>
-              </div>
-            </div>
-            <dl className="ad-paper-facts">
-              <div>
-                <dt>Invoice No.</dt>
-                <dd className="ad-paper-no">{inv.number}</dd>
-              </div>
-              <div>
-                <dt>Date</dt>
-                <dd>{fmtDate(inv.date)}</dd>
-              </div>
-              {inv.appointment && (
-                <div>
-                  <dt>Appointment</dt>
-                  <dd>{fmtTime(inv.appointment.time)}</dd>
-                </div>
-              )}
-              <div>
-                <dt>Payment Status</dt>
-                <dd>
-                  <Badge status={inv.paymentStatus} />
-                </dd>
-              </div>
-              <div>
-                <dt>Payment Method</dt>
-                <dd>{lastPay ? [...new Set(inv.payments.map((p) => methodLabel(p.method)))].join(', ') : '—'}</dd>
-              </div>
-            </dl>
-          </div>
-
-          <div className="ad-table-wrap">
-            <table className="ad-table ad-paper-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Service / Treatment</th>
-                  <th>Duration</th>
-                  <th className="num">Price (₹)</th>
-                  <th className="ctr">Qty</th>
-                  <th className="num">Amount (₹)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {inv.items.map((l, i) => (
-                  <tr key={l.serviceId + i}>
-                    <td>{i + 1}</td>
-                    <td>
-                      {l.name}
-                      {l.discount > 0 && <small className="ad-muted ad-block">Discount {money(l.discount)}</small>}
-                    </td>
-                    <td className="ad-nowrap">{l.durationMin} mins</td>
-                    <td className="num">{num(l.price)}</td>
-                    <td className="ctr">{l.qty}</td>
-                    <td className="num">{num(l.price * l.qty - (l.discount || 0))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="ad-paper-bottom">
-            <div className="ad-paper-thanks">
-              <AIcon name="heart" size={20} />
-              <p className="ad-script">Thank You!</p>
-              <p>{footer}</p>
-              {inv.notes && <p className="ad-paper-note">Note: {inv.notes}</p>}
-            </div>
-            <dl className="ad-sum ad-paper-sum">
-              <div>
-                <dt>Subtotal</dt>
-                <dd>{num(inv.subtotal)}</dd>
-              </div>
-              {inv.discount > 0 && (
-                <div>
-                  <dt>Discount{inv.discountReason ? ` (${inv.discountReason})` : ''}</dt>
-                  <dd>-{num(inv.discount)}</dd>
-                </div>
-              )}
-              {inv.tax > 0 && (
-                <div>
-                  <dt>
-                    {inv.taxLabel} ({inv.taxRate}%)
-                  </dt>
-                  <dd>{num(inv.tax)}</dd>
-                </div>
-              )}
-              <div className="ad-sum-total">
-                <dt>Total Amount</dt>
-                <dd>{money(inv.total)}</dd>
-              </div>
-              <div>
-                <dt>Paid</dt>
-                <dd>{money(inv.paid)}</dd>
-              </div>
-              {inv.balance > 0 && (
-                <div className="ad-sum-due">
-                  <dt>Balance Due</dt>
-                  <dd>{money(inv.balance)}</dd>
-                </div>
-              )}
-            </dl>
-          </div>
-
-          <footer className="ad-paper-foot">
-            {hasInstagram() && (
-              <span>
-                <AIcon name="heart" size={16} /> {BUSINESS.instagramHandle || BUSINESS.instagramUrl.replace(/^https:\/\/(www\.)?/, '')}
-              </span>
-            )}
-            <span className="ad-paper-words">Beauty · Wellness · Self Love</span>
-          </footer>
-        </article>
+        <InvoicePaper inv={inv} footer={footer} rewardCoins={rewardCoins} />
 
         <aside className="ad-stack-lg ad-inv-side">
           <Card title="Payment Information" icon="wallet">
@@ -335,7 +233,9 @@ export default function InvoiceDetail() {
             ))}
           </Card>
 
-          <InvoiceRewards invoice={inv} />
+          <InvoiceRewards invoice={inv} expected={coins.data?.status === 'expected' ? coins.data.coins : coins.data ? 0 : null} onCredited={() => setCoinsVersion((v) => v + 1)} />
+
+          <InvoiceLinkCard invoiceId={inv.id} link={link} create={createLink} version={linkVersion} />
 
           <Card title="Customer Information" icon="user">
             {inv.customer ? (
@@ -364,10 +264,16 @@ export default function InvoiceDetail() {
               <button type="button" className="ad-qa" onClick={pdf} disabled={pdfBusy}>
                 <AIcon name="download" size={20} /> {pdfBusy ? 'Preparing PDF…' : 'Download PDF'}
               </button>
-              {waTo.length >= 10 && (
-                <a className="ad-qa" href={`https://wa.me/${waTo}?text=${encodeURIComponent(share)}`} target="_blank" rel="noopener noreferrer">
-                  <AIcon name="phone" size={20} /> Send via WhatsApp
-                </a>
+              {cust.phone && (
+                <WhatsAppSend
+                  customer={{ id: inv.customerId, name: inv.customerName, phone: cust.phone }}
+                  types={waTypes}
+                  relatedType="invoice"
+                  relatedId={inv.id}
+                  vars={waVars}
+                  onOpened={() => setWaVersion((v) => v + 1)}
+                  note={(t) => (t === 'INVOICE' || t === 'PAYMENT_REMINDER') && loyaltyApi.available ? linkErr || 'The message includes a private link to this bill (made when you open this preview, valid 30 days, revocable under “Customer Invoice Link”).' : null}
+                />
               )}
               {cust.email && (
                 <a className="ad-qa" href={`mailto:${cust.email}?subject=${encodeURIComponent(`Your invoice ${inv.number}`)}&body=${encodeURIComponent(share)}`}>
@@ -381,6 +287,10 @@ export default function InvoiceDetail() {
                 <AIcon name="chevronLeft" size={20} /> Back to Invoices
               </Link>
             </div>
+          </Card>
+
+          <Card title="WhatsApp History" icon="phone">
+            <WhatsAppHistory by={{ relatedId: inv.id }} version={waVersion} />
           </Card>
 
           <Card title="Notes (Internal)" icon="note">

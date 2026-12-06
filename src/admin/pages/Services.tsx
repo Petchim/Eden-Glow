@@ -5,8 +5,10 @@ import { Badge, Card, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Searc
 import Img from '../../components/ui/Img.tsx';
 import { api, type FieldErrors, type ServiceInput, type ServiceRow } from '../api/index.ts';
 import type { Service } from '../../types/models.ts';
-import { useAction, useAdminTitle, useApi, useDebounced } from '../hooks.ts';
-import { money } from '../lib/format.ts';
+import { loyaltyApi } from '../api/loyalty.ts';
+import { asApiError, useAction, useAdminTitle, useApi, useDebounced } from '../hooks.ts';
+import { money, num } from '../lib/format.ts';
+import type { ServiceCoinRule } from '../lib/loyalty.ts';
 import { websiteMenu } from '../lib/websiteMenu.ts';
 
 interface ServiceFormProps {
@@ -16,23 +18,55 @@ interface ServiceFormProps {
   categories: string[];
   onClose: () => void;
   onSaved: (service: Service) => void;
+  /** Eden Glow Rewards coins per service (null when rewards are unavailable). */
+  coinRules: Record<string, ServiceCoinRule> | null;
 }
 
-function ServiceForm({ open, service, categories, onClose, onSaved }: ServiceFormProps) {
+const EMPTY_REWARD = { enabled: false, coins: '', description: '' };
+
+function ServiceForm({ open, service, categories, onClose, onSaved, coinRules }: ServiceFormProps) {
   const [form, setForm] = useState<ServiceInput>({});
   const { busy, error, setError, run } = useAction();
+  // Reward coins are saved through the Rewards Worker (validated there), not in the public services record.
+  const [reward, setReward] = useState(EMPTY_REWARD);
+  const [rewardErr, setRewardErr] = useState<string | null>(null);
+  const [savedOnly, setSavedOnly] = useState<Service | null>(null);
+  const rewardsOn = loyaltyApi.available && coinRules !== null;
   useEffect(() => {
     if (open) {
       setForm(service ? { ...service } : { name: '', category: categories[0] || '', price: '', durationMin: '', image: '', active: true, published: false });
       setError(null);
+      const rule = service?.id ? coinRules?.[service.id] : undefined;
+      setReward(rule ? { enabled: rule.enabled, coins: String(rule.coins), description: rule.description || '' } : EMPTY_REWARD);
+      setRewardErr(null);
+      setSavedOnly(null);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, service, categories, setError]);
+  const rewardChanged = () => {
+    const rule = service?.id ? coinRules?.[service.id] : undefined;
+    const coins = reward.coins === '' ? 0 : Number(reward.coins);
+    return rule ? rule.enabled !== reward.enabled || rule.coins !== coins || (rule.description || '') !== reward.description.trim() : reward.enabled || coins > 0 || !!reward.description.trim();
+  };
   const fe: FieldErrors = error?.fields || {};
   const set = (k: keyof ServiceInput) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [k]: e.target.value });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (savedOnly) return onSaved(savedOnly);
+    const coins = reward.coins === '' ? 0 : Number(reward.coins);
+    if (rewardsOn && reward.enabled && (!Number.isInteger(coins) || coins < 0 || coins > 100000)) return setRewardErr('Reward coins must be a whole number from 0 to 100,000.');
     const r = await run(() => api.services.save({ ...form, price: form.price === '' ? null : form.price, durationMin: form.durationMin === '' ? null : form.durationMin }));
-    if (r) onSaved(r);
+    if (!r) return;
+    if (rewardsOn && rewardChanged()) {
+      try {
+        await loyaltyApi.settings.save({ serviceCoins: { [r.id]: { coins, enabled: reward.enabled, description: reward.description.trim() } } });
+      } catch (err) {
+        // the service is saved; only the reward setting failed — say so instead of hiding it
+        setSavedOnly(r);
+        return setRewardErr(`The service was saved, but its reward coins were not: ${asApiError(err).message}`);
+      }
+    }
+    onSaved(r);
   };
   return (
     <Modal
@@ -45,7 +79,7 @@ function ServiceForm({ open, service, categories, onClose, onSaved }: ServiceFor
             Cancel
           </button>
           <button type="submit" form="ad-svc-form" className="ad-btn ad-btn--primary" disabled={busy}>
-            {busy ? 'Saving…' : 'Save Service'}
+            {busy ? 'Saving…' : savedOnly ? 'Continue' : 'Save Service'}
           </button>
         </>
       }
@@ -89,6 +123,25 @@ function ServiceForm({ open, service, categories, onClose, onSaved }: ServiceFor
         <Field label="Image URL (optional)" hint="A photo from the studio, e.g. /images/services/facial.jpg" className="ad-span-2">
           {(p) => <input {...p} className="ad-input" value={form.image || ''} onChange={set('image')} maxLength={500} />}
         </Field>
+        {rewardsOn && (
+          <fieldset className="ad-span-2 ad-rw-panel">
+            <legend className="ad-label">Eden Glow Rewards</legend>
+            {rewardErr && <p className="ad-alert ad-alert--error">{rewardErr}</p>}
+            <label className="ad-switch-row">
+              <input type="checkbox" className="ad-switch" checked={reward.enabled} onChange={(e) => setReward({ ...reward, enabled: e.target.checked })} />
+              <span>Customers earn coins for this service</span>
+            </label>
+            <div className="ad-form-grid ad-mt-s">
+              <Field label="Reward coins (per service)" hint="Multiplied by quantity. Credited only when the bill is fully paid.">
+                {(p) => <input {...p} className="ad-input" type="number" min="0" max="100000" step="1" value={reward.coins} disabled={!reward.enabled} onChange={(e) => setReward({ ...reward, coins: e.target.value })} />}
+              </Field>
+              <Field label="Reward description (optional)">
+                {(p) => <input {...p} className="ad-input" value={reward.description} onChange={(e) => setReward({ ...reward, description: e.target.value })} maxLength={120} placeholder="e.g. Festive double coins" />}
+              </Field>
+            </div>
+          </fieldset>
+        )}
+        {!rewardsOn && loyaltyApi.available && coinRules === null && <p className="ad-muted ad-span-2">Reward coins could not be loaded; set them later in Eden Glow Rewards → Service Coins.</p>}
       </form>
     </Modal>
   );
@@ -104,6 +157,8 @@ export default function Services() {
   const settings = useApi(() => api.settings.get(), []);
   const { data, error, loading, reload } = useApi(() => api.services.list({ q: dq, category: cat, includeInactive: true }), [dq, cat]);
   const categories = settings.data?.serviceCategories || [];
+  const program = useApi(() => (loyaltyApi.available ? loyaltyApi.settings.get().catch(() => null) : Promise.resolve(null)), []);
+  const coinRules = program.data ? program.data.serviceCoins : null;
   const importer = useAction();
   const [imported, setImported] = useState<{ added: number; skipped: number } | null>(null);
   const importMenu = async () => {
@@ -171,6 +226,11 @@ export default function Services() {
                   <span className="ad-svc-card-meta">
                     <span className="ad-svc-price">{(s.price ?? 0) > 0 ? money(s.price) : 'Price not set'}</span>
                     <span className="ad-muted">{s.durationMin ? `${s.durationMin} mins` : 'Duration not set'}</span>
+                    {coinRules?.[s.id]?.enabled && coinRules[s.id].coins > 0 && (
+                      <span className="ad-rw-coins">
+                        <AIcon name="sparkle" size={13} /> {num(coinRules[s.id].coins)} coins
+                      </span>
+                    )}
                   </span>
                   <span className="ad-svc-card-foot">
                     {s.active ? <Badge status="active">Active</Badge> : <Badge status="draft">Hidden</Badge>}
@@ -190,11 +250,13 @@ export default function Services() {
         open={!!edit}
         service={edit?.id ? edit : null}
         categories={categories}
+        coinRules={coinRules}
         onClose={() => (setEdit(null), params.get('new') && setParams({}))}
         onSaved={() => {
           setEdit(null);
           setParams({});
           reload();
+          program.reload();
         }}
       />
     </div>

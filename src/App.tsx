@@ -17,6 +17,8 @@ const BookAppointment = lazy(() => import('./pages/BookAppointment.tsx'));
 const NotFound = lazy(() => import('./pages/NotFound.tsx'));
 // Owner's admin panel: its own chunk and layout, never loaded by public visitors.
 const AdminApp = lazy(() => import('./admin/AdminApp.tsx'));
+// A customer's private invoice link (/bill#<token>): its own chunk, no site header.
+const CustomerInvoice = lazy(() => import('./pages/CustomerInvoice.tsx'));
 
 const page = (el: ReactNode) => <Suspense fallback={<div className="page-loading" aria-hidden="true" />}>{el}</Suspense>;
 
@@ -24,6 +26,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="admin/*" element={page(<AdminApp />)} />
+      <Route path="bill" element={page(<CustomerInvoice />)} />
       <Route element={<Layout />}>
         <Route index element={<Home />} />
         <Route path="hair" element={page(<Hair />)} />

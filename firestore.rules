@@ -74,7 +74,8 @@ service cloud.firestore {
 
     // ---------- customers ----------
     match /customers/{id} {
-      allow read: if isAdmin();
+      // the Loyalty Bot reads a customer only to show their own private invoice link (Worker)
+      allow read: if isAdmin() || isLoyaltyBot();
       allow create, update: if isAdmin() && validCustomer(request.resource.data);
       allow delete: if false; // mark inactive instead
 
@@ -111,7 +112,7 @@ service cloud.firestore {
 
     // ---------- invoices ----------
     match /invoices/{id} {
-      allow read: if isAdmin();
+      allow read: if isAdmin() || isLoyaltyBot();
       allow create: if isAdmin() && validInvoice(request.resource.data);
       allow update: if isAdmin() && validInvoice(request.resource.data) && (
         // a draft can be edited or generated
@@ -149,7 +150,7 @@ service cloud.firestore {
 
     // ---------- payments: append-only ----------
     match /payments/{id} {
-      allow read: if isAdmin();
+      allow read: if isAdmin() || isLoyaltyBot();
       allow create: if isAdmin() && validPayment(request.resource.data);
       allow update, delete: if false;
 
@@ -190,7 +191,7 @@ service cloud.firestore {
 
     // ---------- settings ----------
     match /settings/{name} {
-      allow read: if isAdmin();
+      allow read: if isAdmin() || (isLoyaltyBot() && name == 'studio');
       allow create, update: if isAdmin() && name == 'studio' && validSettings(request.resource.data);
       allow delete: if false;
 
@@ -560,6 +561,56 @@ service cloud.firestore {
     match /loyaltyAudit/{id} {
       allow read: if isAdmin() || isLoyaltyBot();
       allow create: if isLoyaltyBot() && request.resource.data.action is string && request.resource.data.actorUid is string && request.resource.data.at is string;
+      allow update, delete: if false;
+    }
+
+    // ---------- private customer invoice links (written only by the Worker's Loyalty Bot) ----------
+    // id = SHA-256 of the link's random token; the token itself is never stored.
+    match /invoiceShares/{id} {
+      allow read: if isAdmin() || isLoyaltyBot();
+      allow create: if isLoyaltyBot()
+        && id.matches('^[a-f0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['invoiceId', 'customerId', 'createdAt', 'expiresAt', 'createdBy', 'revoked', 'revokedAt', 'revokedBy', 'revokeReason'])
+        && request.resource.data.invoiceId is string
+        && (request.resource.data.customerId == null || request.resource.data.customerId is string)
+        && request.resource.data.createdAt is string && request.resource.data.expiresAt is string
+        && request.resource.data.createdBy is string
+        && request.resource.data.revoked == false;
+      // the only change ever allowed: revoke (one way)
+      allow update: if isLoyaltyBot()
+        && resource.data.revoked == false && request.resource.data.revoked == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked', 'revokedAt', 'revokedBy', 'revokeReason'])
+        && isStr(request.resource.data.revokeReason, 200);
+      allow delete: if false;
+    }
+
+    // ---------- WhatsApp click-to-chat (wa.me): editable templates and an append-only log ----------
+    match /notificationTemplates/{type} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin()
+        && type in ['INVOICE', 'APPOINTMENT_CONFIRMATION', 'PAYMENT_REMINDER', 'REWARDS']
+        && request.resource.data.keys().hasOnly(['body', 'updatedAt', 'updatedBy'])
+        && request.resource.data.body is string && request.resource.data.body.size() >= 1 && request.resource.data.body.size() <= 2000
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // "WhatsApp opened" is all the admin's browser can know: never "sent" or "delivered".
+    match /notificationLog/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['customerId', 'phone', 'type', 'relatedType', 'relatedId', 'message', 'status', 'channel', 'adminUid', 'createdAt'])
+        && (request.resource.data.customerId == null || isStr(request.resource.data.customerId, 100))
+        && request.resource.data.phone is string && request.resource.data.phone.matches('^[0-9]{10,15}$')
+        && request.resource.data.type in ['INVOICE', 'APPOINTMENT_CONFIRMATION', 'PAYMENT_REMINDER', 'REWARDS']
+        && request.resource.data.relatedType in ['invoice', 'appointment', 'customer']
+        && isStr(request.resource.data.relatedId, 100)
+        && request.resource.data.message is string && request.resource.data.message.size() <= 4000
+        && request.resource.data.status == 'WHATSAPP_OPENED_NOT_CONFIRMED'
+        && request.resource.data.channel == 'wa.me'
+        && request.resource.data.adminUid == request.auth.uid
+        && request.resource.data.createdAt == request.time;
       allow update, delete: if false;
     }
   }

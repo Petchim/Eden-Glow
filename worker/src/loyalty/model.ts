@@ -57,6 +57,8 @@ export const TEMPLATE_PARAMS: Record<NotificationType, string[]> = {
 export interface ServiceCoinRule {
   coins: number;
   enabled: boolean;
+  /** Optional note shown to the owner (e.g. "Double coins in December"). */
+  description?: string;
 }
 export interface Tier {
   id: string;
@@ -180,7 +182,11 @@ export function applySettingsPatch(current: LoyaltySettings, patch: Record<strin
       }
       const r = rule as Partial<ServiceCoinRule>;
       if (!isInt(r.coins, 0, 100000)) fields[`serviceCoins.${id}`] = 'Coins must be a whole number from 0 to 100,000.';
-      else next.serviceCoins[id] = { coins: r.coins, enabled: r.enabled !== false };
+      else if (r.description !== undefined && (typeof r.description !== 'string' || r.description.length > 120)) fields[`serviceCoins.${id}`] = 'The reward description can be up to 120 characters.';
+      else {
+        const description = typeof r.description === 'string' ? r.description.trim().replace(/\s+/g, ' ') : '';
+        next.serviceCoins[id] = { coins: r.coins, enabled: r.enabled !== false, ...(description ? { description } : {}) };
+      }
     }
     if (Object.keys(next.serviceCoins).length > 1000) bad('Too many services.');
   }

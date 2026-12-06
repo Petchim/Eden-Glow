@@ -61,6 +61,7 @@ export const OPEN_STATUSES: RedemptionStatus[] = ['REQUESTED', 'RESERVED', 'APPR
 export interface ServiceCoinRule {
   coins: number;
   enabled: boolean;
+  description?: string;
 }
 export interface Tier {
   id: string;
@@ -294,3 +295,28 @@ export const newlyUnlocked = (rewards: Reward[], before: number, after: number) 
 export const rewardTag = (redemptionId: string) => `[reward:${redemptionId}]`;
 export const rewardTagsIn = (text: string) => [...String(text || '').matchAll(/\[reward:(rd_[a-z0-9_]{6,40})\]/g)].map((m) => m[1]);
 export const coins = (n: number | null | undefined) => `${new Intl.NumberFormat('en-IN').format(Number(n) || 0)} coins`;
+
+/* ---------------- private customer invoice links ---------------- */
+/** invoiceShares/{sha256(token)} — written only by the Worker. */
+export interface InvoiceShare {
+  id: string;
+  invoiceId: string;
+  customerId: string | null;
+  createdAt: string;
+  expiresAt: string;
+  createdBy: string;
+  revoked: boolean;
+  revokedAt: string | null;
+  revokedBy: string | null;
+  revokeReason: string;
+}
+export interface InvoiceShareCreated {
+  id: string;
+  token: string;
+  invoiceId: string;
+  expiresAt: string;
+}
+export const SHARE_DAY_CHOICES = [7, 30, 90, 365] as const;
+/** The customer page keeps the token after "#", so it is never sent to a server log or a Referer header. */
+export const invoiceLinkUrl = (origin: string, token: string) => `${origin.replace(/\/+$/, '')}/bill#${token}`;
+export const shareState = (s: Pick<InvoiceShare, 'revoked' | 'expiresAt'>, nowIso: string): 'active' | 'revoked' | 'expired' => (s.revoked ? 'revoked' : s.expiresAt > nowIso ? 'active' : 'expired');

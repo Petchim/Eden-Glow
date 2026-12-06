@@ -10,6 +10,7 @@ import { createFirestoreRest } from '../src/firestore/rest.ts';
 import { loyaltyCron, loyaltyDeps } from '../src/loyalty/routes.ts';
 import * as L from '../src/loyalty/ledger.ts';
 import { addMonths } from '../src/loyalty/model.ts';
+import { createShare, shareIdFor } from '../src/loyalty/invoiceShare.ts';
 import { memoryKV, TEST_KEY_B64 } from './helpers.ts';
 
 /* Eden Glow Rewards end to end: the Worker's routes and ledger against the Auth + Firestore
@@ -409,10 +410,15 @@ describe('security (real rules)', () => {
     expect((await call('/loyalty/coins/adjust', { customerId: 'c1', amount: 50, reason: 'x', requestId: 'stranger-0001' }, users.stranger.token)).status).toBe(403);
   });
 
-  it('the Loyalty Bot cannot touch billing data or rewrite the ledger', async () => {
+  it('the Loyalty Bot cannot change billing data or rewrite the ledger', async () => {
     await giveCoins('c1', 100);
-    await expect(raw.get('invoices/inv1', bot())).rejects.toMatchObject({ status: 403 });
-    await expect(raw.get('customers/c1', bot())).rejects.toMatchObject({ status: 403 });
+    const inv = await invoice('c1', ['s_hair']);
+    // it may READ a bill and its customer (to serve a private invoice link), never write them
+    expect(await raw.get(`invoices/${inv}`, bot())).not.toBeNull();
+    await expect(raw.commit([{ path: `invoices/${inv}`, data: { paid: 0 }, mask: ['paid'] }], bot())).rejects.toMatchObject({ status: 403 });
+    await expect(raw.commit([{ path: 'customers/c1', data: { name: 'Changed' }, mask: ['name'] }], bot())).rejects.toMatchObject({ status: 403 });
+    await expect(raw.commit([{ path: 'payments/p_bot', data: { invoiceId: inv, amount: 1, method: 'cash', reference: '', at: 'x' } }], bot())).rejects.toMatchObject({ status: 403 });
+    await expect(raw.get('settings/other', bot())).rejects.toMatchObject({ status: 403 });
     const [t] = await ledger('c1');
     await expect(raw.commit([{ path: `loyaltyTransactions/${t.id}`, data: { amount: 9999 }, mask: ['amount'] }], bot())).rejects.toMatchObject({ status: 403 });
     await expect(raw.commit([{ path: `loyaltyTransactions/${t.id}`, delete: true }], bot())).rejects.toMatchObject({ status: 403 });
@@ -429,5 +435,122 @@ describe('security (real rules)', () => {
     const audit = await raw.query({ collection: 'loyaltyAudit', where: [['action', 'coins.add']] }, users.owner.token);
     expect(audit).toHaveLength(1);
     expect(audit[0].data).toMatchObject({ actorUid: users.owner.uid, reason: 'Goodwill' });
+  });
+});
+
+/* ---------------- private customer invoice links ---------------- */
+async function view(token: unknown, origin?: string) {
+  const res = await handle(new Request('http://worker.test/bill/view', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(origin ? { Origin: origin } : {}) }, body: JSON.stringify({ token }) }), env);
+  return { status: res.status, body: (await res.json()) as any, headers: res.headers };
+}
+const shareLink = (invoiceId: string, days = 30) => call('/loyalty/invoices/share', { invoiceId, days });
+
+describe('private invoice links (no customer login)', () => {
+  it('a link opens exactly its own invoice; only a hash of the random token is stored', async () => {
+    const a = await invoice('c1', ['s_hair', 's_spa']);
+    const b = await invoice('c2', ['s_hair']);
+    const la = await shareLink(a);
+    expect(la.status).toBe(200);
+    expect(la.body.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const lb = (await shareLink(b)).body;
+    expect(lb.token).not.toBe(la.body.token);
+    // stored under sha256(token); the token appears nowhere in the record
+    const stored = await raw.get(`invoiceShares/${la.body.id}`, users.owner.token);
+    expect(la.body.id).toBe(await shareIdFor(la.body.token));
+    expect(JSON.stringify(stored)).not.toContain(la.body.token);
+
+    const va = await view(la.body.token, 'http://localhost:5173');
+    expect(va.status).toBe(200);
+    expect(va.headers.get('X-Robots-Tag')).toContain('noindex');
+    expect(va.body.invoice).toMatchObject({ number: expect.stringMatching(/^INV-2026-\d{4}$/), customerName: 'Asha Rao', total: 1000, paymentStatus: 'paid' });
+    expect(va.body.invoice.number).not.toBe((await view(lb.token)).body.invoice.number);
+    expect((await view(lb.token)).body.invoice).toMatchObject({ customerName: 'Bina Shah' });
+  });
+
+  it('shows only the minimum personal data (masked mobile, no email or internal notes)', async () => {
+    await rules.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', 'c1'), { name: 'Asha Rao', phone: '+91 90000 00001', email: 'asha@example.com', area: 'Indiranagar', notes: 'Sensitive skin', status: 'active', createdAt: '2026-10-01' });
+    });
+    const id = await invoice('c1', ['s_hair'], { internalNote: 'owner-only note', discountReason: 'Loyal customer [reward:rd_abc123]' });
+    const v = await view((await shareLink(id)).body.token);
+    const text = JSON.stringify(v.body);
+    expect(v.body.invoice.customerPhone).toBe('•••••• 0001');
+    for (const secret of ['9000000001', '90000 00001', 'asha@example.com', 'Indiranagar', 'Sensitive skin', 'owner-only note', 'reward:rd_']) expect(text).not.toContain(secret);
+    expect(v.body.invoice.discountReason).toBe('Loyal customer');
+  });
+
+  it('before payment the coins are "expected"; after payment they are "credited", with the wallet and history', async () => {
+    const id = await invoice('c1', ['s_hair', 's_spa'], { paid: 0, balance: 1000, paymentStatus: 'unpaid' });
+    const token = (await shareLink(id)).body.token;
+    const before = (await view(token)).body.rewards;
+    expect(before).toMatchObject({ status: 'expected', coins: 70, available: 0, history: [] });
+    expect(before.lines.map((l: any) => [l.name, l.coins])).toEqual([['s_hair', 20], ['s_spa', 50]]);
+    // paid later (as the admin would), then credited once
+    await rules.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), 'invoices', id), { paid: 1000, balance: 0, paymentStatus: 'paid' }, { merge: true }));
+    expect((await earn(id)).body.status).toBe('credited');
+    const after = (await view(token)).body.rewards;
+    expect(after).toMatchObject({ status: 'credited', coins: 70, available: 70, totalEarned: 70, totalRedeemed: 0 });
+    expect(after.history[0]).toMatchObject({ type: 'EARN', label: 'Coins earned', amount: 70, invoiceNumber: (await view(token)).body.invoice.number, services: ['s_hair', 's_spa'] });
+  });
+
+  it('a walk-in bill has no rewards section', async () => {
+    const v = await view((await shareLink(await invoice(null, ['s_hair']))).body.token);
+    expect(v.status).toBe(200);
+    expect(v.body.rewards).toBeNull();
+  });
+
+  it('revoked, expired, unknown and malformed links all get the same answer', async () => {
+    const id = await invoice('c1', ['s_hair']);
+    const live = (await shareLink(id)).body;
+    expect((await call('/loyalty/invoices/share/revoke', { id: live.id, reason: 'Sent to wrong number' })).body).toMatchObject({ revoked: true });
+    expect((await call('/loyalty/invoices/share/revoke', { id: live.id })).body).toMatchObject({ already: true });
+    // expired: made 40 days ago, valid 30
+    const old = await createShare(loyaltyDeps(env, createBudget(), () => new Date(Date.now() - 40 * 86400e3).toISOString()), { uid: users.owner.uid, token: users.owner.token }, id, 30);
+    const unknown = 'A'.repeat(43);
+    for (const t of [live.token, old.token, unknown, 'short', '', null, `${unknown}#x`]) {
+      const r = await view(t);
+      expect(r.status).toBe(404);
+      expect(r.body.error.code).toBe('link-invalid');
+    }
+    // revoking is audited
+    const audit = await raw.query({ collection: 'loyaltyAudit', where: [['action', 'invoiceShare.revoke']] }, users.owner.token);
+    expect(audit[0].data).toMatchObject({ target: id, reason: 'Sent to wrong number' });
+  });
+
+  it('only the owner can create or revoke links; drafts and bad validity are refused', async () => {
+    const id = await invoice('c1', ['s_hair']);
+    expect((await call('/loyalty/invoices/share', { invoiceId: id, days: 30 }, users.stranger.token)).status).toBe(403);
+    expect((await call('/loyalty/invoices/share', { invoiceId: id, days: 30 }, 'not-a-token')).status).toBe(401);
+    expect((await shareLink(id, 0)).status).toBe(400);
+    expect((await shareLink(id, 400)).status).toBe(400);
+    expect((await shareLink('missing-invoice')).status).toBe(404);
+    const draft = await invoice('c1', ['s_hair'], { status: 'draft', number: null });
+    expect((await shareLink(draft)).status).toBe(409);
+    const live = (await shareLink(id)).body;
+    expect((await call('/loyalty/invoices/share/revoke', { id: live.id }, users.stranger.token)).status).toBe(403);
+  });
+
+  it('other websites cannot call the link endpoint', async () => {
+    const t = (await shareLink(await invoice('c1', ['s_hair']))).body.token;
+    expect((await view(t, 'https://evil.example')).status).toBe(403);
+    const get = await handle(new Request('http://worker.test/bill/view', { method: 'GET' }), env);
+    expect(get.status).toBe(405);
+  });
+});
+
+describe('refunds and corrections never rewrite history', () => {
+  it('a reversal adds a new entry and the shared bill history shows it', async () => {
+    const id = await invoice('c1', ['s_spa']);
+    await earn(id);
+    const r = await call('/loyalty/transactions/reverse', { txId: `earn_${id}`, reason: 'Refunded: service cancelled' });
+    expect(r.status).toBe(200);
+    const entries = await ledger('c1');
+    expect(entries.find((t) => t.id === `earn_${id}`)).toMatchObject({ type: 'EARN', amount: 50 });
+    expect(entries.find((t) => t.type === 'REVERSAL')).toMatchObject({ amount: -50 });
+    const v = (await view((await shareLink(id)).body.token)).body.rewards;
+    expect(v.available).toBe(0);
+    expect(v.history.map((h: any) => h.type).sort()).toEqual(['EARN', 'REVERSAL']);
+    // the admin's reason is not shown to the customer
+    expect(JSON.stringify(v)).not.toContain('Refunded');
   });
 });

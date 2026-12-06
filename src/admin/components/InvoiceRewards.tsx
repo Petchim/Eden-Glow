@@ -18,9 +18,13 @@ import type { ApiError } from '../api/engine.ts';
 
 interface Props {
   invoice: { id: string; status: string; paymentStatus: string; customerId: string | null; walkIn: { name?: string; phone?: string } | null; paid: number };
+  /** Coins this bill will earn once fully paid (preview; the Worker decides). */
+  expected?: number | null;
+  /** After coins were credited here. */
+  onCredited?: () => void;
 }
 
-export default function InvoiceRewards({ invoice }: Props) {
+export default function InvoiceRewards({ invoice, expected, onCredited }: Props) {
   const earned = useApi(() => (loyaltyApi.available ? loyaltyApi.invoices.earning(invoice.id) : Promise.resolve(null)), [invoice.id, invoice.paid]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<ApiError | null>(null);
@@ -36,6 +40,7 @@ export default function InvoiceRewards({ invoice }: Props) {
     try {
       await loyaltyApi.invoices.process(invoice.id, linkCustomerId);
       await earned.reload();
+      onCredited?.();
     } catch (e) {
       setErr(asApiError(e));
     } finally {
@@ -78,7 +83,14 @@ export default function InvoiceRewards({ invoice }: Props) {
           )}
         </>
       ) : !paid ? (
-        <p className="ad-muted">Coins are credited when this invoice is fully paid.</p>
+        <>
+          {invoice.customerId && expected != null && (
+            <p>
+              Expected: <strong className="ad-rw-coins">{expected > 0 ? `+${num(expected)} coins` : 'No coins'}</strong>
+            </p>
+          )}
+          <p className="ad-muted">Coins are credited when this invoice is fully paid.</p>
+        </>
       ) : invoice.customerId ? (
         <>
           <p className="ad-muted">{busy ? 'Crediting coins…' : 'Coins not credited yet.'}</p>

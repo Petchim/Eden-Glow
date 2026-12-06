@@ -5,6 +5,7 @@ import { BUSINESS, hasEmail, hasPhone, locationLine, siteUrl } from '../../confi
 import { api, USING_MOCK } from '../api/index.ts';
 import { useAction, useAdminTitle, useApi } from '../hooks.ts';
 import { fmtDate } from '../lib/format.ts';
+import WhatsAppTemplates from '../components/WhatsAppTemplates.tsx';
 
 interface SettingsForm {
   taxEnabled: boolean;
@@ -105,6 +106,8 @@ export default function Settings() {
               ))}
             </dl>
           </Card>
+
+          <WhatsAppTemplates />
 
           <Card title="Admin Account" icon="shield">
             <p className="ad-muted">

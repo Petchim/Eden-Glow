@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as M from '../src/loyalty/model.ts';
+import { maskPhone, newShareToken, isShareToken } from '../src/loyalty/invoiceShare.ts';
 
 const NOW = '2026-12-03T10:00:00.000Z';
 const settings = (coins: Record<string, number>, extra: Partial<M.LoyaltySettings> = {}): M.LoyaltySettings => ({
@@ -115,5 +116,42 @@ describe('helpers', () => {
   });
   it('reads reward tags from a discount reason', () => {
     expect(M.rewardTagsIn(`Reward ${M.rewardTag('rd_abc12345')} applied`)).toEqual(['rd_abc12345']);
+  });
+});
+
+/* ---------- service reward coins (spec examples) and private invoice links ---------- */
+describe('service reward coins', () => {
+  const settings = { serviceCoins: { facial: { coins: 50, enabled: true }, spa: { coins: 75, enabled: true }, bridal: { coins: 250, enabled: true }, cut: { coins: 10, enabled: false } } };
+  it('each service separately, times quantity, then the total', () => {
+    const lines = [
+      { serviceId: 'facial', name: 'Facial', qty: 2 },
+      { serviceId: 'spa', name: 'Hair Spa', qty: 1 },
+      { serviceId: 'bridal', name: 'Bridal Makeup', qty: 1 },
+      { serviceId: 'cut', name: 'Hair Cut', qty: 3 },
+      { serviceId: 'unknown', name: 'Other', qty: 1 },
+    ];
+    const r = M.coinsForBill(lines, settings);
+    expect(r.lines.map((l) => l.coins)).toEqual([100, 75, 250, 0, 0]);
+    expect(r.total).toBe(425);
+    expect(M.coinsForBill(lines, settings, { facial: 1 }).total).toBe(375);
+  });
+  it('a service can carry a reward description, validated on the Worker', () => {
+    const s = M.applySettingsPatch(M.defaultSettings(), { serviceCoins: { facial: { coins: 50, enabled: true, description: '  Festive   double coins ' } } });
+    expect(s.serviceCoins.facial).toEqual({ coins: 50, enabled: true, description: 'Festive double coins' });
+    expect(M.applySettingsPatch(s, { serviceCoins: { facial: { coins: 50, enabled: true } } }).serviceCoins.facial).toEqual({ coins: 50, enabled: true });
+    expect(() => M.applySettingsPatch(s, { serviceCoins: { facial: { coins: 50, enabled: true, description: 'x'.repeat(121) } } })).toThrow(M.RuleError);
+    expect(() => M.applySettingsPatch(s, { serviceCoins: { facial: { coins: 1.5, enabled: true } } })).toThrow(M.RuleError);
+  });
+});
+describe('private invoice link tokens', () => {
+  it('are 256-bit, URL-safe and unique', () => {
+    const seen = new Set(Array.from({ length: 200 }, () => newShareToken()));
+    expect(seen.size).toBe(200);
+    for (const t of seen) expect(isShareToken(t)).toBe(true);
+    expect(isShareToken('short')).toBe(false);
+  });
+  it('the mobile number is masked', () => {
+    expect(maskPhone('+91 90000 00001')).toBe('•••••• 0001');
+    expect(maskPhone('12')).toBe('');
   });
 });
