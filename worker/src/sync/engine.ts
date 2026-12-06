@@ -31,7 +31,7 @@ import type { KVLike } from '../env.js';
 import { BudgetExceeded } from '../budget.js';
 import { GraphError, type GraphClient } from '../instagram/graph.js';
 import { fingerprint, initialAdminFields, mapMedia, mediaDocId, type SyncedMediaFields } from '../instagram/media.js';
-import { CacheTx, likesChanged, linksExpireBefore, STAMP_KEY, toCachedPost, type CachedPost } from '../cache/galleryCache.js';
+import { CacheTx, linksExpireBefore, metricsChanged, STAMP_KEY, toCachedPost, type CachedPost } from '../cache/galleryCache.js';
 import { emptyManifest, getJson, K, loadManifest, putJson, saveConnection, saveManifest, type Connection, type RefreshState } from '../store/kv.js';
 import { RepoWriteError, type GalleryRepo, type SyncRunRecord } from '../firestore/galleryRepo.js';
 import { BotSignInError } from '../firestore/botSession.js';
@@ -106,6 +106,7 @@ const mergeSynced = (p: CachedPost, m: SyncedMediaFields): CachedPost => ({
   ...p, kind: m.kind, isReel: m.isReel, mediaUrl: m.mediaUrl, thumbnailUrl: m.thumbnailUrl, permalink: m.permalink, caption: m.caption, takenAt: m.takenAt,
   children: m.children.map(({ kind, mediaUrl, thumbnailUrl }) => ({ kind, mediaUrl, thumbnailUrl })),
   likeCount: m.likeCount,
+  commentsCount: m.commentsCount,
 });
 
 /** Record a failed run in the history and on the connection status; flag the token if Instagram refused it. */
@@ -259,10 +260,10 @@ export async function runRefreshStep(ctx: SyncContext, conn: Connection, trigger
         // updates the public cache (no Firestore write)
         const cached = await tx.get(id);
         if (cached && linksExpireBefore(cached, expiringBefore)) update.push(m);
-        else if (cached && likesChanged(cached.likeCount, m.likeCount)) likesOnly.push([cached, m]);
+        else if (cached && metricsChanged(cached, m)) likesOnly.push([cached, m]);
       }
     }
-    for (const [cached, m] of likesOnly) await tx.upsert({ ...cached, likeCount: m.likeCount });
+    for (const [cached, m] of likesOnly) await tx.upsert({ ...cached, likeCount: m.likeCount, commentsCount: m.commentsCount });
 
     const autoPublish = create.length ? (await ctx.repo.readIntegration()).autoPublish : true;
     const { created, existed } = await ctx.repo.createPosts(create, { autoPublish, now: started });
@@ -354,6 +355,58 @@ export async function revalidate(ctx: SyncContext, conn: Connection | null, ids:
   }
   await tx.commit(now);
   return { updated, removed };
+}
+
+/* ===================================================================== */
+/** Posts per "refresh stats" request: each costs up to 3 requests (post, media, views). */
+export const METRICS_MAX = 8;
+export type ViewsStatus = 'ok' | 'not-enabled' | 'not-permitted' | 'unavailable';
+export interface MetricsResult {
+  id: string;
+  found: boolean;
+  likeCount: number | null;
+  commentsCount: number | null;
+  viewCount: number | null;
+}
+
+/**
+ * Fresh likes, comments and (for Reels, when the insights permission is on) views for a few posts,
+ * straight from Instagram. Stored on the posts and in the public cache. Nothing is ever estimated:
+ * a count Instagram doesn't return stays null ("Not available").
+ */
+export async function refreshMetrics(ctx: SyncContext, conn: Connection | null, ids: string[], opts: { insights: boolean }): Promise<{ results: MetricsResult[]; viewsStatus: ViewsStatus; metricsAt: string }> {
+  if (!conn) throw new SyncError('not-connected', 'Instagram is not connected.');
+  if (conn.needsReconnect) throw new SyncError('needs-reconnect', 'Instagram no longer accepts the saved connection. Please reconnect Instagram.');
+  const now = clock(ctx)();
+  const tx = await CacheTx.open(ctx.kv);
+  let viewsStatus: ViewsStatus = opts.insights ? 'ok' : 'not-enabled';
+  const results: MetricsResult[] = [];
+  const rows: { m: SyncedMediaFields; viewCount?: number | null }[] = [];
+  for (const id of ids.slice(0, METRICS_MAX)) {
+    const p = await ctx.repo.getPost(id);
+    const m = p?.igId ? mapMedia(await ctx.graph.mediaById(conn.accessToken, p.igId), conn.accountId) : null;
+    if (!p || !m) {
+      results.push({ id, found: false, likeCount: null, commentsCount: null, viewCount: null });
+      continue;
+    }
+    let viewCount: number | null | undefined;
+    if (opts.insights && m.isReel && viewsStatus !== 'not-permitted') {
+      try {
+        viewCount = await ctx.graph.views(conn.accessToken, m.igId);
+      } catch (e) {
+        // a missing insights permission must not disconnect the gallery: views just stay "Not available"
+        if (e instanceof GraphError && (e.isPermission || e.code === 100 || e.status === 403)) viewsStatus = 'not-permitted';
+        else viewsStatus = 'unavailable';
+      }
+    }
+    rows.push({ m, viewCount });
+    const views = viewCount !== undefined ? viewCount : (p.post?.viewCount ?? null);
+    results.push({ id, found: true, likeCount: m.likeCount, commentsCount: m.commentsCount, viewCount: views });
+    if (p.post) await tx.upsert({ ...mergeSynced(p.post, m), viewCount: views });
+  }
+  await ctx.repo.updateMetrics(rows, now);
+  await tx.commit(now);
+  return { results, viewsStatus, metricsAt: now.toISOString() };
 }
 
 /** Disconnect: forget the token; imported posts stay in Firestore but leave the website. */

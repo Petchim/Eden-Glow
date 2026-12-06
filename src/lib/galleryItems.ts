@@ -22,6 +22,8 @@ export interface MediaDoc {
   sortOrder: number;
   /** Instagram's like count, when Instagram provides one. */
   likeCount?: number | null;
+  commentsCount?: number | null;
+  viewCount?: number | null;
 }
 
 /** Document ids look like ig_<Instagram media id>; anything else is never requested. */
@@ -61,6 +63,8 @@ export function toGalleryItem(id: string, d: MediaDoc): GalleryImage | null {
     takenAt: d.takenAt || undefined,
     fullCaption: String(d.caption || ''),
     likeCount: typeof d.likeCount === 'number' && d.likeCount >= 0 ? d.likeCount : undefined,
+    commentsCount: typeof d.commentsCount === 'number' && d.commentsCount >= 0 ? d.commentsCount : undefined,
+    viewCount: typeof d.viewCount === 'number' && d.viewCount >= 0 ? d.viewCount : undefined,
     // Instagram doesn't say a post's shape; Reels are 9:16, feed posts are usually 4:5.
     ratio: d.kind === 'video' ? 't' : 'p',
   };

@@ -22,6 +22,8 @@ export const AUTHORIZE_URL = 'https://www.instagram.com/oauth/authorize';
 export const TOKEN_URL = 'https://api.instagram.com/oauth/access_token';
 /** Read-only access to the account's profile and published media. */
 export const SCOPES = ['instagram_business_basic'];
+/** Optional (INSTAGRAM_INSIGHTS=on): read-only Reel views. Needs the permission on the Meta app and a reconnect. */
+export const INSIGHTS_SCOPE = 'instagram_business_manage_insights';
 
 export const MEDIA_FIELDS = [
   'id',
@@ -33,6 +35,7 @@ export const MEDIA_FIELDS = [
   'permalink',
   'timestamp',
   'like_count',
+  'comments_count',
   'children{id,media_type,media_url,thumbnail_url}',
 ].join(',');
 /** Items per page from /me/media (Meta caps this; 50 keeps responses small). */
@@ -62,6 +65,8 @@ export interface RawMedia {
   timestamp?: string;
   /** Omitted by Instagram when not available (e.g. likes hidden on the post). */
   like_count?: number;
+  /** Omitted by Instagram when not available. */
+  comments_count?: number;
   children?: { data?: RawChild[] };
 }
 export interface MediaPage {
@@ -99,6 +104,10 @@ export class GraphError extends Error {
   get isRateLimit(): boolean {
     return [4, 17, 32, 613].includes(this.code ?? -1) || this.status === 429;
   }
+  /** The app or token lacks a permission (e.g. insights not granted): not a reason to reconnect the whole gallery. */
+  get isPermission(): boolean {
+    return this.code === 10 || (this.code !== null && this.code >= 200 && this.code < 300);
+  }
   /** Worth one more try (network trouble, Meta-side error, throttling). */
   get isTransient(): boolean {
     return this.status === 0 || this.status >= 500 || this.isRateLimit;
@@ -134,9 +143,11 @@ export interface GraphClientOptions {
   appSecret: string;
   redirectUri: string;
   fetch?: FetchLike;
+  /** Ask for the insights permission when connecting (Reel views). */
+  insights?: boolean;
 }
 
-export function createGraphClient({ appId, appSecret, redirectUri, fetch: fetchImpl }: GraphClientOptions) {
+export function createGraphClient({ appId, appSecret, redirectUri, fetch: fetchImpl, insights = false }: GraphClientOptions) {
   const doFetch: FetchLike = fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
 
   async function request<T>(url: string, init?: Parameters<FetchLike>[1], attempt = 0): Promise<T> {
@@ -172,7 +183,7 @@ export function createGraphClient({ appId, appSecret, redirectUri, fetch: fetchI
         client_id: appId,
         redirect_uri: redirectUri,
         response_type: 'code',
-        scope: SCOPES.join(','),
+        scope: [...SCOPES, ...(insights ? [INSIGHTS_SCOPE] : [])].join(','),
         state,
       });
       return `${AUTHORIZE_URL}?${q}`;
@@ -233,6 +244,20 @@ export function createGraphClient({ appId, appSecret, redirectUri, fetch: fetchI
       // `next` is only present when another page exists; the cursor alone is not proof of that
       const next = r.paging?.next ? r.paging?.cursors?.after || null : null;
       return { items, after: next };
+    },
+
+    /**
+     * A Reel's total views from Instagram Insights (`views` metric). Needs instagram_business_manage_insights;
+     * throws GraphError (isPermission) when the app/token lacks it. Null when Instagram returns no value.
+     */
+    async views(token: string, mediaId: string): Promise<number | null> {
+      if (!/^[0-9A-Za-z_]{1,64}$/.test(mediaId)) throw new GraphError('Invalid media id.', 400);
+      const r = await request<{ data?: { name?: string; values?: { value?: unknown }[]; total_value?: { value?: unknown } }[] }>(
+        graph(`/${GRAPH_VERSION}/${mediaId}/insights`, { metric: 'views', access_token: token }),
+      );
+      const row = (r.data || []).find((d) => d.name === 'views');
+      const v = row?.total_value?.value ?? row?.values?.[0]?.value;
+      return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null;
     },
 
     /** One post by its Instagram media id (fresh, unexpired file links). */

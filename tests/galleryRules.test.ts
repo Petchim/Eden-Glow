@@ -83,6 +83,22 @@ describe('public visitors', () => {
   });
 });
 
+describe('Reel details looked up by link (curated Reels → synced Instagram data)', () => {
+  const links = ['https://www.instagram.com/reel/1/', 'https://www.instagram.com/p/1/', 'https://www.instagram.com/tv/1/'];
+  it('visitors may look up only published, available posts by permalink', async () => {
+    await assertSucceeds(getDocs(query(collection(visitor(), 'galleryMedia'), where('status', '==', 'published'), where('available', '==', true), where('permalink', 'in', links), limit(30))));
+    await assertFails(getDocs(query(collection(visitor(), 'galleryMedia'), where('permalink', 'in', links))));
+  });
+  it('the owner may look up any post by permalink', async () => {
+    await assertSucceeds(getDocs(query(collection(owner(), 'galleryMedia'), where('permalink', 'in', links))));
+  });
+  it('nobody but the Sync Bot writes statistics: not the owner, not a visitor', async () => {
+    await assertFails(updateDoc(doc(owner(), 'galleryMedia', 'ig_pub'), { viewCount: 100000, updatedAt: serverTimestamp(), ownerUpdatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(owner(), 'galleryMedia', 'ig_pub'), { likeCount: 5000, updatedAt: serverTimestamp(), ownerUpdatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(visitor(), 'galleryMedia', 'ig_pub'), { commentsCount: 9 }));
+  });
+});
+
 describe('signed-in users who are not the owner', () => {
   it('get only what visitors get', async () => {
     await assertSucceeds(getDocs(publishedQuery(stranger())));

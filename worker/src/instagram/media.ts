@@ -52,6 +52,8 @@ export interface SyncedMediaFields {
   available: boolean;
   /** Instagram's like count when it provides one (null = not available; never estimated). */
   likeCount: number | null;
+  /** Instagram's comment count when it provides one (null = not available). */
+  commentsCount: number | null;
 }
 
 /** Fields the owner manages. */
@@ -65,7 +67,7 @@ export interface AdminMediaFields {
 }
 
 export const SYNC_FIELDS: (keyof SyncedMediaFields)[] = [
-  'source', 'igId', 'accountId', 'kind', 'productType', 'isReel', 'mediaUrl', 'thumbnailUrl', 'permalink', 'caption', 'takenAt', 'children', 'available', 'likeCount',
+  'source', 'igId', 'accountId', 'kind', 'productType', 'isReel', 'mediaUrl', 'thumbnailUrl', 'permalink', 'caption', 'takenAt', 'children', 'available', 'likeCount', 'commentsCount',
 ];
 export const ADMIN_FIELDS: (keyof AdminMediaFields)[] = ['status', 'category', 'featured', 'altText', 'sortOrder'];
 
@@ -89,6 +91,9 @@ const permalinkUrl = (u: unknown): string | null => {
   const host = new URL(url).hostname;
   return host === 'www.instagram.com' || host === 'instagram.com' ? url : null;
 };
+
+/** A count Instagram reported, or null (never estimated). */
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
 
 const kindOf = (t: string | undefined): MediaKind => (t === 'VIDEO' ? 'video' : t === 'CAROUSEL_ALBUM' ? 'carousel' : 'image');
 
@@ -132,7 +137,8 @@ export function mapMedia(raw: RawMedia, accountId: string): SyncedMediaFields | 
     takenAt: taken && !Number.isNaN(taken.getTime()) ? taken.toISOString() : new Date(0).toISOString(),
     children,
     available: true,
-    likeCount: typeof raw.like_count === 'number' && Number.isFinite(raw.like_count) && raw.like_count >= 0 ? Math.floor(raw.like_count) : null,
+    likeCount: count(raw.like_count),
+    commentsCount: count(raw.comments_count),
   };
 }
 

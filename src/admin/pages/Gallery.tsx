@@ -1,8 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import AIcon from '../components/AIcon.tsx';
-import { Badge, Card, Confirm, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Segmented } from '../components/ui.tsx';
-import InstagramEmbed from '../../components/InstagramEmbed.tsx';
+/* =====================================================================
+   GALLERY MANAGEMENT
+   ---------------------------------------------------------------------
+   Two tabs:
+   • Cloudflare R2 Media — photos and videos uploaded to the studio's
+     own storage (upload, publish/hide, order, delete).
+   • Instagram Reels — Reels added by link. Each shows Instagram's own
+     player on demand, plus the thumbnail, caption, date and real
+     views / likes / comments when the Instagram API has synced that
+     Reel ("Not available" otherwise — nothing is ever estimated).
+   ===================================================================== */
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import AIcon, { type AIconName } from '../components/AIcon.tsx';
+import { Badge, Confirm, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Segmented, StatCard } from '../components/ui.tsx';
+import ReelPreview from '../../components/ReelPreview.tsx';
 import { api, type ApiError } from '../api/index.ts';
+import type { GalleryMediaRow, InstagramStatus, MetricsRefresh } from '../api/galleryTypes.ts';
 import type { MediaPublishStatus, MediaType, R2MediaItem } from '../../types/media.ts';
 import type { GalleryVideo, VideoStatus } from '../../types/video.ts';
 import { parseInstagramUrl } from '../../utils/instagram.ts';
@@ -10,1078 +23,810 @@ import { validateMediaFile } from '../../config/media.ts';
 import { asApiError, useAction, useAdminTitle } from '../hooks.ts';
 import { useAuth } from '../auth.tsx';
 import { fmtDateTime } from '../lib/format.ts';
+import { filterR2, filterReels, mergeRefreshes, metricsNotice, r2Stats, reelStats, type ReelTypeFilter, type StatusFilter, type TypeFilter } from '../lib/galleryView.ts';
+import type { ReelDetails } from '../../lib/reelPreview.ts';
 
-type ViewMode = 'R2_MEDIA' | 'INSTAGRAM';
-type MediaFilter = 'ALL' | 'IMAGE' | 'VIDEO' | MediaPublishStatus;
-type VideoFilter = 'ALL' | VideoStatus;
+type Tab = 'R2_MEDIA' | 'INSTAGRAM';
+type Notice = { tone: 'ok' | 'info' | 'error'; text: string };
+
+/** Messages for /admin/gallery?instagram=<result>, where the Worker sends the owner back after Instagram. */
+const CONNECT_RESULT: Record<string, Notice> = {
+  connected: { tone: 'ok', text: 'Instagram is connected. The first import has started; Reels you added here get their statistics once they are synced.' },
+  denied: { tone: 'info', text: 'Instagram was not connected: access was not allowed on Instagram’s page.' },
+  expired: { tone: 'info', text: 'The Instagram sign-in took too long. Please press Connect Instagram again.' },
+  'not-business': { tone: 'error', text: 'Only Instagram Business or Creator accounts can be connected. Switch the account to a professional account in the Instagram app, then connect again.' },
+  error: { tone: 'error', text: 'Instagram could not be connected. Check the Meta app ID, secret and redirect URI on the Worker, then try again.' },
+};
 
 const CATEGORIES = ['Hair', 'Skin', 'Nails', 'Lashes', 'Makeup', 'Salon Interior', 'Transformations'];
 
 function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
+  if (!bytes) return '0 B';
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
+const reelDetails = (row: GalleryMediaRow | undefined, username: string | null): ReelDetails | null =>
+  row
+    ? {
+        thumbnailUrl: row.thumbnailUrl,
+        caption: row.caption,
+        username,
+        takenAt: row.takenAt,
+        likeCount: row.likeCount,
+        commentsCount: row.commentsCount,
+        viewCount: row.viewCount,
+        metricsAt: row.metricsAt,
+      }
+    : username
+      ? { username }
+      : null;
+
 export default function GalleryAdmin() {
-  useAdminTitle('Gallery Management → Media & Videos');
+  useAdminTitle('Gallery Management');
   const { expired } = useAuth();
   const action = useAction();
+  const [params, setParams] = useSearchParams();
+  const connectResult = params.get('instagram');
+  const [tab, setTab] = useState<Tab>(connectResult ? 'INSTAGRAM' : 'R2_MEDIA');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(connectResult ? (CONNECT_RESULT[connectResult] ?? CONNECT_RESULT.error) : null);
+  useEffect(() => {
+    if (connectResult) setParams({}, { replace: true }); // don't show it again on reload
+  }, [connectResult, setParams]);
 
-  // Active view mode
-  const [viewMode, setViewMode] = useState<ViewMode>('R2_MEDIA');
-
-  // ---------- Cloudflare R2 Media State ----------
+  /* ---------- Cloudflare R2 media ---------- */
   const [mediaItems, setMediaItems] = useState<R2MediaItem[]>([]);
-  const [mediaFilter, setMediaFilter] = useState<MediaFilter>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
   const [mediaLoading, setMediaLoading] = useState(true);
   const [mediaError, setMediaError] = useState<ApiError | null>(null);
-
-  // Upload modal state
-  const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [uploadType, setUploadType] = useState<MediaType>('IMAGE');
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
-  const [uploadTitle, setUploadTitle] = useState('');
-  const [uploadCategory, setUploadCategory] = useState(CATEGORIES[0]);
-  const [uploadStatus, setUploadStatus] = useState<MediaPublishStatus>('PUBLISHED');
-  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const [uploadFormError, setUploadFormError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Deleting & previewing item
-  const [deletingMedia, setDeletingMedia] = useState<R2MediaItem | null>(null);
+  const [mType, setMType] = useState<TypeFilter>('ALL');
+  const [mStatus, setMStatus] = useState<StatusFilter>('ALL');
+  const [mQuery, setMQuery] = useState('');
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [viewingMedia, setViewingMedia] = useState<R2MediaItem | null>(null);
+  const [deletingMedia, setDeletingMedia] = useState<R2MediaItem | null>(null);
 
-  // ---------- Instagram Embed State ----------
+  /* ---------- Instagram Reels ---------- */
   const [videos, setVideos] = useState<GalleryVideo[]>([]);
-  const [videoFilter, setVideoFilter] = useState<VideoFilter>('ALL');
-  const [videoLoading, setVideoLoading] = useState(false);
+  const [videoLoading, setVideoLoading] = useState(true);
   const [videoError, setVideoError] = useState<ApiError | null>(null);
-  const [addVideoOpen, setAddVideoOpen] = useState(false);
-  const [inputUrl, setInputUrl] = useState('');
-  const [inputStatus, setInputStatus] = useState<VideoStatus>('PUBLISHED');
-  const [videoFormError, setVideoFormError] = useState<string | null>(null);
+  const [synced, setSynced] = useState<Record<string, GalleryMediaRow>>({});
+  const [syncedError, setSyncedError] = useState<string | null>(null);
+  const [igStatus, setIgStatus] = useState<InstagramStatus | null>(null);
+  const [vType, setVType] = useState<ReelTypeFilter>('ALL');
+  const [vStatus, setVStatus] = useState<StatusFilter>('ALL');
+  const [vQuery, setVQuery] = useState('');
+  const [addOpen, setAddOpen] = useState(false);
   const [deletingVideo, setDeletingVideo] = useState<GalleryVideo | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ tone: 'ok' | 'info' | 'error'; text: string } | null>(null);
+  const fail = useCallback(
+    (e: unknown) => {
+      const err = asApiError(e);
+      if (err.status === 401) expired();
+      return err;
+    },
+    [expired],
+  );
 
-  // Clean up object URLs to avoid memory leaks
-  const cleanupPreviewUrls = useCallback(() => {
-    previewUrls.forEach((url) => {
-      try {
-        URL.revokeObjectURL(url);
-      } catch {
-        // ignore
-      }
-    });
-    setPreviewUrls([]);
-  }, [previewUrls]);
-
-  // Load R2 Media
   const loadMedia = useCallback(async () => {
     setMediaLoading(true);
     setMediaError(null);
     try {
-      const list = await api.media.list('ALL');
-      setMediaItems(list);
+      setMediaItems(await api.media.list('ALL'));
     } catch (e) {
-      const err = asApiError(e);
-      if (err.status === 401) expired();
-      setMediaError(err);
+      setMediaError(fail(e));
     } finally {
       setMediaLoading(false);
     }
-  }, [expired]);
+  }, [fail]);
 
-  // Load Instagram Videos
+  /** Synced Instagram details for the curated Reels (thumbnail, caption, real counts). */
+  const loadSynced = useCallback(async (list: GalleryVideo[]) => {
+    setSyncedError(null);
+    if (!list.length) return setSynced({});
+    try {
+      setSynced(await api.gallery.byShortcodes(list.map((v) => v.shortcode)));
+    } catch (e) {
+      setSyncedError(asApiError(e).message);
+    }
+  }, []);
+
   const loadVideos = useCallback(async () => {
     setVideoLoading(true);
     setVideoError(null);
     try {
       const list = await api.videos.list('ALL');
       setVideos(list);
+      void loadSynced(list);
     } catch (e) {
-      const err = asApiError(e);
-      if (err.status === 401) expired();
-      setVideoError(err);
+      setVideoError(fail(e));
     } finally {
       setVideoLoading(false);
     }
-  }, [expired]);
+  }, [fail, loadSynced]);
+
+  const loadIgStatus = useCallback(async () => {
+    try {
+      setIgStatus(await api.gallery.status());
+    } catch {
+      setIgStatus(null);
+    }
+  }, []);
 
   useEffect(() => {
-    loadMedia();
-    loadVideos();
-    return () => {
-      cleanupPreviewUrls();
-    };
-  }, [loadMedia, loadVideos]);
+    void loadMedia();
+    void loadVideos();
+    void loadIgStatus();
+  }, [loadMedia, loadVideos, loadIgStatus]);
 
-  // File selection & live preview generator
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setUploadFormError(null);
-    cleanupPreviewUrls();
+  /* ---------- R2 actions ---------- */
+  const mStats = useMemo(() => r2Stats(mediaItems), [mediaItems]);
+  const shownMedia = useMemo(() => filterR2(mediaItems, { type: mType, status: mStatus, q: mQuery }), [mediaItems, mType, mStatus, mQuery]);
+  const mFiltered = mType !== 'ALL' || mStatus !== 'ALL' || !!mQuery.trim();
 
-    const files = Array.from(e.target.files || []);
-    if (!files.length) {
-      setSelectedFiles([]);
-      return;
-    }
-
-    // Validate each file
-    const generatedUrls: string[] = [];
-    for (const f of files) {
-      const val = validateMediaFile(f);
-      if (!val.valid) {
-        setUploadFormError(val.error || 'Invalid file format or size limit.');
-        setSelectedFiles([]);
-        return;
-      }
-      try {
-        generatedUrls.push(URL.createObjectURL(f));
-      } catch {
-        // fallback
-      }
-    }
-
-    setSelectedFiles(files);
-    setPreviewUrls(generatedUrls);
-  };
-
-  const closeUploadModal = () => {
-    cleanupPreviewUrls();
-    setSelectedFiles([]);
-    setUploadTitle('');
-    setUploadProgress(null);
-    setUploadFormError(null);
-    setUploadModalOpen(false);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-  };
-
-  // Submit media upload
-  const handleUploadSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!selectedFiles.length) {
-      setUploadFormError('Please select at least one file to upload.');
-      return;
-    }
-
-    setUploadFormError(null);
-    setUploadProgress(10);
-
-    try {
-      let uploadedCount = 0;
-      for (let i = 0; i < selectedFiles.length; i++) {
-        const file = selectedFiles[i];
-        await api.media.upload(
-          file,
-          {
-            title: uploadTitle || file.name.replace(/\.[^/.]+$/, ''),
-            category: uploadType === 'IMAGE' ? uploadCategory : undefined,
-            status: uploadStatus,
-          },
-          (pct) => {
-            const overall = Math.round(((i + pct / 100) / selectedFiles.length) * 100);
-            setUploadProgress(overall);
-          },
-        );
-        uploadedCount++;
-      }
-
-      setNotice({
-        tone: 'ok',
-        text: `Successfully uploaded and saved ${uploadedCount} file(s) to Cloudflare R2 as ${uploadStatus}.`,
-      });
-      closeUploadModal();
-      loadMedia();
-    } catch (err) {
-      const e = asApiError(err);
-      setUploadFormError(e.message || 'Media upload failed. Please try again.');
-      setUploadProgress(null);
-    }
-  };
-
-  // Toggle R2 Media status
-  const handleToggleMediaStatus = async (item: R2MediaItem) => {
-    const nextStatus: MediaPublishStatus = item.status === 'PUBLISHED' ? 'HIDDEN' : 'PUBLISHED';
+  const toggleMedia = async (item: R2MediaItem) => {
+    const next: MediaPublishStatus = item.status === 'PUBLISHED' ? 'HIDDEN' : 'PUBLISHED';
     setBusyId(item.id);
-    const updated = await action.run(() => api.media.setStatus(item.id, nextStatus));
+    const updated = await action.run(() => api.media.setStatus(item.id, next));
     setBusyId(null);
     if (updated) {
       setMediaItems((list) => list.map((m) => (m.id === updated.id ? updated : m)));
-      setNotice({
-        tone: 'info',
-        text: `Media ${nextStatus === 'PUBLISHED' ? 'published to website gallery' : 'hidden from visitors'}.`,
-      });
+      setNotice({ tone: 'ok', text: next === 'PUBLISHED' ? 'Published: it now shows in the website gallery.' : 'Hidden: visitors no longer see it.' });
     }
   };
-
-  // Reorder R2 Media
-  const handleReorderMedia = async (item: R2MediaItem, direction: 'UP' | 'DOWN') => {
+  const moveMedia = async (item: R2MediaItem, dir: 'UP' | 'DOWN') => {
     setBusyId(item.id);
-    const ok = await action.run(() => api.media.reorder(item.id, direction));
+    const ok = await action.run(() => api.media.reorder(item.id, dir));
     setBusyId(null);
-    if (ok) {
-      loadMedia();
-    }
+    if (ok) void loadMedia();
   };
-
-  // Delete R2 Media
-  const handleDeleteMediaConfirm = async () => {
+  const deleteMedia = async () => {
     if (!deletingMedia) return;
-    setBusyId(deletingMedia.id);
-    const ok = await action.run(() => api.media.delete(deletingMedia.id));
+    const item = deletingMedia;
+    setBusyId(item.id);
+    const ok = await action.run(() => api.media.delete(item.id));
     setBusyId(null);
     setDeletingMedia(null);
     if (ok) {
-      setNotice({ tone: 'ok', text: `Deleted "${deletingMedia.originalFileName}" from gallery & Cloudflare R2.` });
-      loadMedia();
+      setNotice({ tone: 'ok', text: `Deleted “${item.title || item.originalFileName}” from the gallery and Cloudflare R2.` });
+      void loadMedia();
     }
   };
 
-  // Filtered R2 Media
-  const filteredMedia = useMemo(() => {
-    let list = mediaItems;
-    if (mediaFilter === 'IMAGE') list = list.filter((m) => m.mediaType === 'IMAGE');
-    else if (mediaFilter === 'VIDEO') list = list.filter((m) => m.mediaType === 'VIDEO');
-    else if (mediaFilter === 'PUBLISHED') list = list.filter((m) => m.status === 'PUBLISHED');
-    else if (mediaFilter === 'HIDDEN') list = list.filter((m) => m.status === 'HIDDEN');
+  /* ---------- Reel actions ---------- */
+  const vStats = useMemo(() => reelStats(videos, synced), [videos, synced]);
+  const shownReels = useMemo(() => filterReels(videos, synced, { type: vType, status: vStatus, q: vQuery }), [videos, synced, vType, vStatus, vQuery]);
+  const vFiltered = vType !== 'ALL' || vStatus !== 'ALL' || !!vQuery.trim();
+  const igUser = igStatus?.connected && igStatus.username ? igStatus.username : null;
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      list = list.filter(
-        (m) =>
-          (m.title && m.title.toLowerCase().includes(q)) ||
-          m.originalFileName.toLowerCase().includes(q) ||
-          (m.category && m.category.toLowerCase().includes(q)),
-      );
-    }
-    return list;
-  }, [mediaItems, mediaFilter, searchQuery]);
-
-  const mediaCounts = useMemo(() => {
-    const total = mediaItems.length;
-    const images = mediaItems.filter((m) => m.mediaType === 'IMAGE').length;
-    const videos = mediaItems.filter((m) => m.mediaType === 'VIDEO').length;
-    const published = mediaItems.filter((m) => m.status === 'PUBLISHED').length;
-    const hidden = total - published;
-    return { total, images, videos, published, hidden };
-  }, [mediaItems]);
-
-  // ---------- Instagram Embed Handlers ----------
-  const urlParseResult = useMemo(() => {
-    if (!inputUrl.trim()) return null;
-    const res = parseInstagramUrl(inputUrl);
-    if (!res.valid) return res;
-    const isDuplicate = videos.some((v) => v.id === res.docId || v.shortcode === res.shortcode);
-    if (isDuplicate) return { valid: false as const, error: 'This Instagram video is already in your gallery.' };
-    return res;
-  }, [inputUrl, videos]);
-
-  const closeAddVideoModal = useCallback(() => {
-    setAddVideoOpen(false);
-    setVideoFormError(null);
-    setInputUrl('');
-    action.setError(null);
-  }, [action]);
-
-  const handleSaveVideo = async (statusToSave: VideoStatus) => {
-    if (!urlParseResult?.valid) {
-      setVideoFormError(urlParseResult?.error || 'Please enter a valid Instagram URL.');
-      return;
-    }
-    setVideoFormError(null);
-    action.setError(null);
-    const res = await action.run(() =>
-      api.videos.create({
-        url: urlParseResult.canonicalUrl,
-        status: statusToSave,
-      }),
-    );
-    if (res) {
-      setAddVideoOpen(false);
-      setInputUrl('');
-      setInputStatus('PUBLISHED');
-      setVideoFormError(null);
-      setNotice({
-        tone: 'ok',
-        text: `Instagram post ${res.status === 'PUBLISHED' ? 'published to gallery' : 'saved as hidden'}.`,
-      });
-      loadVideos();
-    }
-  };
-
-  const handleAddVideoSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    await handleSaveVideo(inputStatus);
-  };
-
-  const handleToggleVideoStatus = async (item: GalleryVideo) => {
-    const nextStatus: VideoStatus = item.status === 'PUBLISHED' ? 'HIDDEN' : 'PUBLISHED';
+  const toggleVideo = async (item: GalleryVideo) => {
+    const next: VideoStatus = item.status === 'PUBLISHED' ? 'HIDDEN' : 'PUBLISHED';
     setBusyId(item.id);
-    const updated = await action.run(() => api.videos.setStatus(item.id, nextStatus));
+    const updated = await action.run(() => api.videos.setStatus(item.id, next));
     setBusyId(null);
     if (updated) {
       setVideos((list) => list.map((v) => (v.id === updated.id ? updated : v)));
-      setNotice({ tone: 'info', text: `Instagram post ${nextStatus === 'PUBLISHED' ? 'published' : 'hidden'}.` });
+      setNotice({ tone: 'ok', text: next === 'PUBLISHED' ? 'Reel published to the website gallery.' : 'Reel hidden from visitors.' });
     }
   };
-
-  const handleReorderVideo = async (item: GalleryVideo, direction: 'UP' | 'DOWN') => {
+  const moveVideo = async (item: GalleryVideo, dir: 'UP' | 'DOWN') => {
     setBusyId(item.id);
-    const ok = await action.run(() => api.videos.reorder(item.id, direction));
+    const ok = await action.run(() => api.videos.reorder(item.id, dir));
     setBusyId(null);
-    if (ok) {
-      loadVideos();
-    }
+    if (ok) void loadVideos();
   };
-
-  const handleDeleteVideoConfirm = async () => {
+  const deleteVideo = async () => {
     if (!deletingVideo) return;
-    setBusyId(deletingVideo.id);
-    const ok = await action.run(() => api.videos.delete(deletingVideo.id));
+    const item = deletingVideo;
+    setBusyId(item.id);
+    const ok = await action.run(() => api.videos.delete(item.id));
     setBusyId(null);
     setDeletingVideo(null);
     if (ok) {
-      setNotice({ tone: 'ok', text: 'Instagram post removed from gallery.' });
-      loadVideos();
+      setNotice({ tone: 'ok', text: 'Reel removed from the gallery (it stays on Instagram).' });
+      void loadVideos();
     }
   };
 
-  return (
-    <div className="ad-page">
-      <PageHeader
-        title="Gallery Management"
-        sub="Upload and manage high-resolution images and videos hosted in Cloudflare R2 storage, or curate official Instagram video embeds."
-        actions={
-          viewMode === 'R2_MEDIA' ? (
-            <button
-              type="button"
-              className="ad-btn ad-btn--primary"
-              onClick={() => {
-                setUploadModalOpen(true);
-              }}
-            >
-              <AIcon name="plus" />
-              <span>Upload Media</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="ad-btn ad-btn--primary"
-              onClick={() => {
-                setAddVideoOpen(true);
-              }}
-            >
-              <AIcon name="plus" />
-              <span>Add Instagram Post</span>
-            </button>
-          )
-        }
-      />
+  /** Fresh counts from Instagram for the synced Reels on screen (8 per Worker call). */
+  const refreshStats = async () => {
+    const ids = shownReels.map((v) => synced[v.shortcode]?.id).filter((x): x is string => !!x);
+    if (!ids.length) {
+      setNotice({ tone: 'info', text: 'None of these Reels has been synced from Instagram yet, so there are no statistics to refresh. Connect Instagram and run a sync first.' });
+      return;
+    }
+    setRefreshing(true);
+    setNotice(null);
+    try {
+      const parts: MetricsRefresh[] = [];
+      for (let i = 0; i < ids.length && i < 40; i += 8) parts.push(await api.gallery.refreshMetrics(ids.slice(i, i + 8)));
+      setNotice(metricsNotice(mergeRefreshes(parts)));
+      await loadSynced(videos);
+    } catch (e) {
+      setNotice({ tone: 'error', text: fail(e).message });
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
-      {/* View Mode Switcher */}
-      <div className="ad-gallery-mode-switch" style={{ marginBottom: '24px' }}>
-        <Segmented
-          label="Gallery Mode"
-          options={[
-            { value: 'R2_MEDIA', label: `Cloudflare R2 Media (${mediaCounts.total})` },
-            { value: 'INSTAGRAM', label: `Instagram Embeds (${videos.length})` },
-          ]}
-          value={viewMode}
-          onChange={(v) => setViewMode(v as ViewMode)}
-        />
+  const [igBusy, setIgBusy] = useState(false);
+  const connectInstagram = async () => {
+    setIgBusy(true);
+    try {
+      const { url } = await api.gallery.connect();
+      window.location.assign(url); // Instagram's own page; the Worker brings the owner back here
+    } catch (e) {
+      setNotice({ tone: 'error', text: fail(e).message });
+      setIgBusy(false);
+    }
+  };
+  const syncInstagram = async () => {
+    setIgBusy(true);
+    try {
+      const run = await api.gallery.syncNow();
+      setNotice({ tone: run.status === 'failed' ? 'error' : 'ok', text: run.status === 'failed' ? run.error?.message || 'The sync failed.' : `Instagram checked: ${run.created} new, ${run.updated} updated.` });
+      await Promise.all([loadIgStatus(), loadSynced(videos)]);
+    } catch (e) {
+      setNotice({ tone: 'error', text: fail(e).message });
+    } finally {
+      setIgBusy(false);
+    }
+  };
+
+  const headerAction =
+    tab === 'R2_MEDIA' ? (
+      <button type="button" className="ad-btn ad-btn--primary" onClick={() => setUploadOpen(true)}>
+        <AIcon name="plus" /> Upload Media
+      </button>
+    ) : (
+      <button type="button" className="ad-btn ad-btn--primary" onClick={() => setAddOpen(true)}>
+        <AIcon name="plus" /> Add Instagram Reel
+      </button>
+    );
+
+  return (
+    <div className="ad-page ad-gm">
+      <PageHeader title="Gallery Management" sub="Photos and videos for the website gallery: your own uploads in Cloudflare R2, and Reels from Instagram." actions={headerAction} />
+
+      <div className="ad-gm-tabs" role="tablist" aria-label="Gallery source">
+        <GmTab id="R2_MEDIA" active={tab} onSelect={setTab} icon="images" label="Cloudflare R2 Media" count={mStats.total} />
+        <GmTab id="INSTAGRAM" active={tab} onSelect={setTab} icon="instagram" label="Instagram Reels" count={vStats.total} />
       </div>
 
       {notice && (
-        <div className={`ad-notice ad-notice--${notice.tone}`} style={{ marginBottom: '20px' }}>
+        <div className={`ad-alert ad-alert--${notice.tone} ad-gm-notice`} role={notice.tone === 'error' ? 'alert' : 'status'}>
           <span>{notice.text}</span>
-          <button type="button" className="ad-notice-close" onClick={() => setNotice(null)} aria-label="Dismiss">
+          <button type="button" className="ad-gm-notice-x" onClick={() => setNotice(null)} aria-label="Dismiss">
             <AIcon name="close" size={14} />
           </button>
         </div>
       )}
+      {!addOpen && !uploadOpen && <ErrorNote error={action.error} />}
 
-      {!addVideoOpen && <ErrorNote error={action.error} />}
-
-      {/* =========================================================================
-          VIEW MODE 1: CLOUDFLARE R2 MEDIA MANAGEMENT
-          ========================================================================= */}
-      {viewMode === 'R2_MEDIA' && (
-        <>
-          {/* Summary Metric Cards */}
-          <div className="ad-grid-metrics" style={{ marginBottom: '24px' }}>
-            <Card className="ad-metric">
-              <span className="ad-metric-label">Total Cloudflare Media</span>
-              <span className="ad-metric-val">{mediaCounts.total}</span>
-              <span className="ad-metric-hint">Originals in Cloudflare R2</span>
-            </Card>
-            <Card className="ad-metric">
-              <span className="ad-metric-label">Published Live</span>
-              <span className="ad-metric-val" style={{ color: '#2e7d32' }}>
-                {mediaCounts.published}
-              </span>
-              <span className="ad-metric-hint">Visible in public gallery</span>
-            </Card>
-            <Card className="ad-metric">
-              <span className="ad-metric-label">Hidden / Draft</span>
-              <span className="ad-metric-val" style={{ color: '#c27d38' }}>
-                {mediaCounts.hidden}
-              </span>
-              <span className="ad-metric-hint">Hidden from visitors</span>
-            </Card>
-            <Card className="ad-metric">
-              <span className="ad-metric-label">Media Types</span>
-              <span className="ad-metric-val" style={{ fontSize: '1.4rem' }}>
-                {mediaCounts.images} Img · {mediaCounts.videos} Vid
-              </span>
-              <span className="ad-metric-hint">Independent cloud storage</span>
-            </Card>
+      {/* ===================== CLOUDFLARE R2 MEDIA ===================== */}
+      {tab === 'R2_MEDIA' && (
+        <section id="gm-panel-R2_MEDIA" role="tabpanel" aria-labelledby="gm-tab-R2_MEDIA" className="ad-gm-panel">
+          <div className="ad-stats ad-stats--3">
+            <StatCard icon="images" label="Total images & videos" value={mediaLoading ? '—' : mStats.total} foot={`${mStats.images} images · ${mStats.videos} videos`} />
+            <StatCard icon="eye" tone="gold" label="Published" value={mediaLoading ? '—' : mStats.published} foot="Shown in the website gallery" />
+            <StatCard icon="eyeOff" label="Hidden" value={mediaLoading ? '—' : mStats.hidden} foot="Not shown to visitors" />
           </div>
 
-          {/* Filter & Search Bar */}
-          <div className="ad-filter-bar" style={{ display: 'flex', gap: '16px', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap' }}>
-            <Segmented
-              label="Filter Media"
-              options={[
-                { value: 'ALL', label: `All (${mediaCounts.total})` },
-                { value: 'IMAGE', label: `Images (${mediaCounts.images})` },
-                { value: 'VIDEO', label: `Videos (${mediaCounts.videos})` },
-                { value: 'PUBLISHED', label: `Published (${mediaCounts.published})` },
-                { value: 'HIDDEN', label: `Hidden (${mediaCounts.hidden})` },
-              ]}
-              value={mediaFilter}
-              onChange={(v) => setMediaFilter(v as MediaFilter)}
-            />
-            <div style={{ flex: 1, minWidth: '220px', maxWidth: '360px', marginLeft: 'auto' }}>
-              <input
-                type="search"
-                className="ad-input"
-                placeholder="Search media by title or filename..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
+          <div className="ad-gm-toolbar">
+            <label className="ad-search">
+              <AIcon name="search" size={18} />
+              <input type="search" placeholder="Search by title, file name or category" value={mQuery} onChange={(e) => setMQuery(e.target.value)} aria-label="Search media" />
+            </label>
+            <Segmented label="Media type" value={mType} onChange={setMType} options={[{ value: 'ALL', label: 'All types' }, { value: 'IMAGE', label: `Images (${mStats.images})` }, { value: 'VIDEO', label: `Videos (${mStats.videos})` }]} />
+            <Segmented label="Visibility" value={mStatus} onChange={setMStatus} options={[{ value: 'ALL', label: 'Any status' }, { value: 'PUBLISHED', label: `Published (${mStats.published})` }, { value: 'HIDDEN', label: `Hidden (${mStats.hidden})` }]} />
+          </div>
+
+          {mediaLoading ? (
+            <Loading rows={4} />
+          ) : mediaError ? (
+            <ErrorNote error={mediaError} onRetry={loadMedia} />
+          ) : !mediaItems.length ? (
+            <div className="ad-card">
+              <Empty icon="images" title="No media uploaded yet" text="Upload photos or videos to Cloudflare R2. Each one can be published to the website gallery or kept hidden." action={<button type="button" className="ad-btn ad-btn--primary ad-mt-s" onClick={() => setUploadOpen(true)}><AIcon name="plus" /> Upload Media</button>} />
             </div>
-          </div>
-
-          {/* Content States */}
-          {mediaLoading && <Loading rows={4} />}
-          {mediaError && <ErrorNote error={mediaError} onRetry={loadMedia} />}
-
-          {!mediaLoading && !mediaError && filteredMedia.length === 0 && (
-            <Empty
-              title="No media found"
-              text={
-                searchQuery
-                  ? 'No media matches your search query.'
-                  : mediaFilter !== 'ALL'
-                    ? `No media currently in "${mediaFilter}" filter.`
-                    : 'Your Cloudflare R2 media gallery is empty. Click "Upload Media" to add your first high-resolution image or video!'
-              }
-              action={
-                mediaFilter === 'ALL' && !searchQuery ? (
-                  <button type="button" className="ad-btn ad-btn--primary" onClick={() => setUploadModalOpen(true)}>
-                    <AIcon name="plus" />
-                    <span>Upload First Media</span>
-                  </button>
-                ) : undefined
-              }
-            />
-          )}
-
-          {/* Media Grid */}
-          {!mediaLoading && !mediaError && filteredMedia.length > 0 && (
-            <div className="ad-gallery-video-grid">
-              {filteredMedia.map((item, index) => {
-                const isBusy = busyId === item.id;
-                const isPublished = item.status === 'PUBLISHED';
-                return (
-                  <Card key={item.id} className="ad-video-card">
-                    {/* Visual Preview */}
-                    <div
-                      className="ad-video-card-thumb"
-                      style={{ cursor: 'pointer', position: 'relative', background: '#0a0a0a' }}
-                      onClick={() => setViewingMedia(item)}
-                    >
-                      {item.mediaType === 'IMAGE' ? (
-                        <img
-                          src={item.publicUrl}
-                          alt={item.title || item.originalFileName}
-                          loading="lazy"
-                          style={{ width: '100%', height: '220px', objectFit: 'cover', display: 'block' }}
-                        />
-                      ) : (
-                        <div style={{ position: 'relative', width: '100%', height: '220px', background: '#111' }}>
-                          <video
-                            src={item.publicUrl}
-                            preload="metadata"
-                            muted
-                            playsInline
-                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                          />
-                          <div
-                            style={{
-                              position: 'absolute',
-                              inset: 0,
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              background: 'rgba(0,0,0,0.3)',
-                            }}
-                          >
-                            <span style={{ color: '#fff' }}>
-                              <AIcon name="play" size={40} />
-                            </span>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Status Badges */}
-                      <div style={{ position: 'absolute', top: '10px', left: '10px', display: 'flex', gap: '6px' }}>
-                        <Badge status={isPublished ? 'completed' : 'draft'}>
-                          {isPublished ? 'PUBLISHED' : 'HIDDEN'}
-                        </Badge>
-                        <Badge status="in_progress">{item.mediaType}</Badge>
-                      </div>
-
-                      {item.category && (
-                        <div style={{ position: 'absolute', bottom: '10px', left: '10px' }}>
-                          <span className="ad-media-cat-pill" style={{ background: 'rgba(0,0,0,0.7)', color: '#fff', padding: '3px 8px', borderRadius: '4px', fontSize: '0.75rem' }}>
-                            {item.category}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Meta & Info */}
-                    <div className="ad-video-card-body" style={{ padding: '16px' }}>
-                      <h3 style={{ fontSize: '1rem', fontWeight: 600, margin: '0 0 6px 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {item.title || item.originalFileName}
-                      </h3>
-                      <p style={{ fontSize: '0.8rem', color: '#666', margin: '0 0 10px 0' }}>
-                        {formatBytes(item.sizeBytes)} · Added {fmtDateTime(item.createdAt)}
-                      </p>
-
-                      {/* Actions */}
-                      <div className="ad-video-card-actions" style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className={`ad-btn ad-btn--sm ${isPublished ? 'ad-btn--ghost' : 'ad-btn--primary'}`}
-                          disabled={isBusy}
-                          onClick={() => handleToggleMediaStatus(item)}
-                        >
-                          <AIcon name={isPublished ? 'eyeOff' : 'check'} size={14} />
-                          <span>{isPublished ? 'Hide' : 'Publish'}</span>
-                        </button>
-
-                        <div style={{ display: 'flex', gap: '4px', marginLeft: 'auto' }}>
-                          <button
-                            type="button"
-                            className="ad-btn ad-btn--ghost ad-btn--sm"
-                            disabled={isBusy || index === 0}
-                            onClick={() => handleReorderMedia(item, 'UP')}
-                            title="Move Up"
-                          >
-                            <AIcon name="arrowUp" size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="ad-btn ad-btn--ghost ad-btn--sm"
-                            disabled={isBusy || index === filteredMedia.length - 1}
-                            onClick={() => handleReorderMedia(item, 'DOWN')}
-                            title="Move Down"
-                          >
-                            <AIcon name="arrowDown" size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="ad-btn ad-btn--danger ad-btn--sm"
-                            disabled={isBusy}
-                            onClick={() => setDeletingMedia(item)}
-                            title="Delete"
-                          >
-                            <AIcon name="trash" size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </Card>
-                );
-              })}
+          ) : !shownMedia.length ? (
+            <div className="ad-card">
+              <Empty icon="search" title="Nothing matches these filters" text="Try another search or show all media." action={<ClearFilters onClick={() => (setMQuery(''), setMType('ALL'), setMStatus('ALL'))} />} />
             </div>
-          )}
-        </>
-      )}
-
-      {/* =========================================================================
-          VIEW MODE 2: INSTAGRAM EMBEDS
-          ========================================================================= */}
-      {viewMode === 'INSTAGRAM' && (
-        <>
-          <div className="ad-filter-bar" style={{ marginBottom: '20px' }}>
-            <Segmented
-              label="Filter Videos"
-              options={[
-                { value: 'ALL', label: `All (${videos.length})` },
-                { value: 'PUBLISHED', label: 'Published' },
-                { value: 'HIDDEN', label: 'Hidden' },
-              ]}
-              value={videoFilter}
-              onChange={(v) => setVideoFilter(v as VideoFilter)}
-            />
-          </div>
-
-          {videoLoading && <Loading rows={3} />}
-          {videoError && <ErrorNote error={videoError} onRetry={loadVideos} />}
-
-          {!videoLoading && !videoError && videos.length === 0 && (
-            <Empty
-              title="No Instagram posts added"
-              text="Curate your public Instagram posts or Reels by pasting their URL."
-              action={
-                <button type="button" className="ad-btn ad-btn--primary" onClick={() => setAddVideoOpen(true)}>
-                  <AIcon name="plus" />
-                  <span>Add First Instagram Post</span>
-                </button>
-              }
-            />
-          )}
-
-          {!videoLoading && !videoError && videos.length > 0 && (
-            <div className="ad-gallery-video-grid">
-              {videos
-                .filter((v) => videoFilter === 'ALL' || v.status === videoFilter)
-                .map((item, index, filteredVideos) => {
-                  const isPublished = item.status === 'PUBLISHED';
+          ) : (
+            <>
+              {mFiltered && <p className="ad-muted ad-gm-count">Showing {shownMedia.length} of {mStats.total}</p>}
+              <div className="ad-gm-grid">
+                {shownMedia.map((item) => {
                   const isBusy = busyId === item.id;
+                  const isPublished = item.status === 'PUBLISHED';
+                  const name = item.title || item.originalFileName;
+                  const pos = mediaItems.findIndex((m) => m.id === item.id);
                   return (
-                    <Card key={item.id} className="ad-video-card">
-                      <div className="ad-video-card-thumb" style={{ minHeight: '340px' }}>
-                        <InstagramEmbed url={item.instagramUrl} captioned={false} />
-                      </div>
-                      <div className="ad-video-card-body" style={{ padding: '16px' }}>
-                        <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
-                          <Badge status={isPublished ? 'completed' : 'draft'}>{item.status}</Badge>
-                          <Badge status="upcoming">{item.postType}</Badge>
-                        </div>
-                        <p style={{ fontSize: '0.8rem', color: '#666', marginBottom: '12px' }}>
-                          Added {fmtDateTime(item.createdAt)}
+                    <article key={item.id} className="ad-gm-card">
+                      <button type="button" className="ad-gm-thumb" onClick={() => setViewingMedia(item)} aria-label={`Preview ${name}`}>
+                        {item.mediaType === 'IMAGE' ? (
+                          <img src={item.publicUrl} alt="" loading="lazy" decoding="async" />
+                        ) : (
+                          <>
+                            <video src={item.publicUrl} poster={item.thumbnailUrl} preload="metadata" muted playsInline />
+                            <span className="ad-gm-play" aria-hidden="true">
+                              <AIcon name="play" size={22} />
+                            </span>
+                          </>
+                        )}
+                        <span className="ad-gm-badges">
+                          <Badge status={isPublished ? 'completed' : 'draft'}>{isPublished ? 'Published' : 'Hidden'}</Badge>
+                          <Badge status="upcoming">{item.mediaType === 'IMAGE' ? 'Image' : 'Video'}</Badge>
+                        </span>
+                      </button>
+                      <div className="ad-gm-body">
+                        <h3 className="ad-gm-title" title={name}>{name}</h3>
+                        <p className="ad-gm-meta">
+                          {item.category && <span className="ad-gm-chip">{item.category}</span>}
+                          <span>{formatBytes(item.sizeBytes)}</span>
+                          <span>Added {fmtDateTime(item.createdAt)}</span>
                         </p>
-                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                          <button
-                            type="button"
-                            className={`ad-btn ad-btn--sm ${isPublished ? 'ad-btn--ghost' : 'ad-btn--primary'}`}
-                            disabled={isBusy}
-                            onClick={() => handleToggleVideoStatus(item)}
-                          >
-                            <AIcon name={isPublished ? 'eyeOff' : 'check'} size={14} />
-                            <span>{isPublished ? 'Hide' : 'Publish'}</span>
-                          </button>
-
-                          <div style={{ display: 'flex', gap: '4px', marginLeft: 'auto' }}>
-                            <button
-                              type="button"
-                              className="ad-btn ad-btn--ghost ad-btn--sm"
-                              disabled={isBusy || index === 0}
-                              onClick={() => handleReorderVideo(item, 'UP')}
-                              title="Move Up"
-                            >
-                              <AIcon name="arrowUp" size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="ad-btn ad-btn--ghost ad-btn--sm"
-                              disabled={isBusy || index === filteredVideos.length - 1}
-                              onClick={() => handleReorderVideo(item, 'DOWN')}
-                              title="Move Down"
-                            >
-                              <AIcon name="arrowDown" size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="ad-btn ad-btn--danger ad-btn--sm"
-                              disabled={isBusy}
-                              onClick={() => setDeletingVideo(item)}
-                              title="Delete"
-                            >
-                              <AIcon name="trash" size={14} />
-                            </button>
-                          </div>
-                        </div>
+                        <CardActions
+                          busy={isBusy}
+                          published={isPublished}
+                          onToggle={() => toggleMedia(item)}
+                          onUp={pos > 0 ? () => moveMedia(item, 'UP') : undefined}
+                          onDown={pos < mediaItems.length - 1 ? () => moveMedia(item, 'DOWN') : undefined}
+                          onDelete={() => setDeletingMedia(item)}
+                          name={name}
+                        />
                       </div>
-                    </Card>
+                    </article>
                   );
                 })}
-            </div>
+              </div>
+            </>
           )}
-        </>
+        </section>
       )}
 
-      {/* =========================================================================
-          MODAL 1: UPLOAD TO CLOUDFLARE R2
-          ========================================================================= */}
-      {uploadModalOpen && (
-        <Modal open={uploadModalOpen} title="Upload Media to Cloudflare R2" onClose={closeUploadModal}>
-          <form onSubmit={handleUploadSubmit} className="ad-form">
-            {/* Upload Type Switch */}
-            <div style={{ marginBottom: '16px' }}>
-              <Segmented
-                label="Select Upload Type"
-                options={[
-                  { value: 'IMAGE', label: 'Image Upload (JPG, PNG, WEBP)' },
-                  { value: 'VIDEO', label: 'Video Upload (MP4, WebM)' },
-                ]}
-                value={uploadType}
-                onChange={(v) => {
-                  setUploadType(v as MediaType);
-                  cleanupPreviewUrls();
-                  setSelectedFiles([]);
-                  if (fileInputRef.current) fileInputRef.current.value = '';
-                }}
-              />
-            </div>
-
-            {/* File Picker */}
-            <Field
-              label={uploadType === 'IMAGE' ? 'Select Image(s)' : 'Select Video File'}
-              hint={
-                uploadType === 'IMAGE'
-                  ? 'Supported: JPG, PNG, WEBP, SVG (up to 10 MB each). Multiple selection supported.'
-                  : 'Supported: MP4, WebM (up to 100 MB). Uploads directly to Cloudflare R2.'
-              }
-            >
-              {(p) => (
-                <input
-                  {...p}
-                  ref={fileInputRef}
-                  type="file"
-                  className="ad-input"
-                  multiple={uploadType === 'IMAGE'}
-                  accept={
-                    uploadType === 'IMAGE'
-                      ? 'image/jpeg,image/png,image/webp,image/svg+xml'
-                      : 'video/mp4,video/webm,video/quicktime'
-                  }
-                  onChange={handleFileChange}
-                />
-              )}
-            </Field>
-
-            {/* LIVE PREVIEW (PHASE 5 FIX: Native Image & Native HTML Video Player) */}
-            {selectedFiles.length > 0 && previewUrls.length > 0 && (
-              <div
-                className="ad-preview-box"
-                style={{
-                  margin: '16px 0',
-                  padding: '12px',
-                  background: '#f9f6f3',
-                  borderRadius: '8px',
-                  border: '1px solid #e8ded4',
-                }}
-              >
-                <div style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: '8px', color: '#7a1830' }}>
-                  Live Preview ({selectedFiles.length} file{selectedFiles.length > 1 ? 's' : ''} selected)
-                </div>
-
-                {uploadType === 'IMAGE' ? (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: '8px' }}>
-                    {previewUrls.map((url, i) => (
-                      <div key={i} style={{ position: 'relative', borderRadius: '4px', overflow: 'hidden', height: '90px' }}>
-                        <img
-                          src={url}
-                          alt="Live Preview"
-                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div style={{ borderRadius: '6px', overflow: 'hidden', background: '#000' }}>
-                    <video
-                      src={previewUrls[0]}
-                      controls
-                      playsInline
-                      style={{ width: '100%', maxHeight: '240px', display: 'block' }}
-                    />
-                  </div>
-                )}
-
-                <div style={{ marginTop: '8px', fontSize: '0.8rem', color: '#666' }}>
-                  {selectedFiles.map((f) => `${f.name} (${formatBytes(f.size)})`).join(', ')}
-                </div>
-              </div>
-            )}
-
-            {/* Optional Title */}
-            <Field label="Media Title (optional)" hint="Descriptive headline for the gallery card">
-              {(p) => (
-                <input
-                  {...p}
-                  type="text"
-                  className="ad-input"
-                  placeholder="e.g. Bridal Half-Up Styling"
-                  value={uploadTitle}
-                  onChange={(e) => setUploadTitle(e.target.value)}
-                  maxLength={100}
-                />
-              )}
-            </Field>
-
-            {/* Category for Images */}
-            {uploadType === 'IMAGE' && (
-              <Field label="Category" hint="Choose the beauty discipline for gallery filtering">
-                {(p) => (
-                  <select {...p} className="ad-input" value={uploadCategory} onChange={(e) => setUploadCategory(e.target.value)}>
-                    {CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </Field>
-            )}
-
-            {/* Publishing Status */}
-            <Field label="Initial Visibility Status" hint="Decide whether visitors see this immediately">
-              {() => (
-                <div style={{ display: 'flex', gap: '16px', marginTop: '6px' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                    <input
-                      type="radio"
-                      name="uploadStatus"
-                      checked={uploadStatus === 'PUBLISHED'}
-                      onChange={() => setUploadStatus('PUBLISHED')}
-                    />
-                    <span>Publish Immediately</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                    <input
-                      type="radio"
-                      name="uploadStatus"
-                      checked={uploadStatus === 'HIDDEN'}
-                      onChange={() => setUploadStatus('HIDDEN')}
-                    />
-                    <span>Save as Hidden / Draft</span>
-                  </label>
-                </div>
-              )}
-            </Field>
-
-            {/* Progress Bar */}
-            {uploadProgress !== null && (
-              <div style={{ margin: '16px 0' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', marginBottom: '4px' }}>
-                  <span>Uploading to Cloudflare R2...</span>
-                  <span>{uploadProgress}%</span>
-                </div>
-                <div style={{ height: '8px', background: '#eee', borderRadius: '4px', overflow: 'hidden' }}>
-                  <div
-                    style={{
-                      height: '100%',
-                      width: `${uploadProgress}%`,
-                      background: '#7a1830',
-                      transition: 'width 0.2s ease',
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {uploadFormError && <div className="ad-form-error" style={{ color: '#d32f2f', margin: '8px 0', fontSize: '0.85rem' }}>{uploadFormError}</div>}
-
-            <div className="ad-form-actions" style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '20px' }}>
-              <button type="button" className="ad-btn ad-btn--ghost" onClick={closeUploadModal} disabled={uploadProgress !== null}>
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="ad-btn ad-btn--primary"
-                disabled={!selectedFiles.length || uploadProgress !== null}
-              >
-                <AIcon name="plus" />
-                <span>{uploadProgress !== null ? 'Uploading...' : 'Upload & Save'}</span>
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
-
-      {/* =========================================================================
-          MODAL 2: ADD INSTAGRAM EMBED
-          ========================================================================= */}
-      {addVideoOpen && (
-        <Modal open={addVideoOpen} title="Add Instagram Video Post" onClose={closeAddVideoModal}>
-          <form onSubmit={handleAddVideoSubmit} className="ad-form">
-            <Field label="Instagram URL" hint="Paste a public Instagram Reel or video URL">
-              {(p) => (
-                <input
-                  {...p}
-                  type="url"
-                  className="ad-input"
-                  placeholder="https://www.instagram.com/reel/C8k1234abcd/"
-                  value={inputUrl}
-                  onChange={(e) => setInputUrl(e.target.value)}
-                  required
-                />
-              )}
-            </Field>
-
-            {urlParseResult && !urlParseResult.valid && (
-              <div style={{ color: '#d32f2f', fontSize: '0.85rem', margin: '6px 0' }}>{urlParseResult.error}</div>
-            )}
-
-            {urlParseResult && urlParseResult.valid && (
-              <div style={{ margin: '16px 0', padding: '12px', background: '#fcf8f2', borderRadius: '8px' }}>
-                <InstagramEmbed url={urlParseResult.canonicalUrl} captioned={false} />
-              </div>
-            )}
-
-            <Field label="Status">
-              {() => (
-                <div style={{ display: 'flex', gap: '16px', marginTop: '6px' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <input
-                      type="radio"
-                      name="postStatus"
-                      checked={inputStatus === 'PUBLISHED'}
-                      onChange={() => setInputStatus('PUBLISHED')}
-                    />
-                    <span>Publish Immediately</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <input
-                      type="radio"
-                      name="postStatus"
-                      checked={inputStatus === 'HIDDEN'}
-                      onChange={() => setInputStatus('HIDDEN')}
-                    />
-                    <span>Save as Hidden</span>
-                  </label>
-                </div>
-              )}
-            </Field>
-
-            {(videoFormError || action.error?.message) && (
-              <div
-                className="ad-form-error"
-                style={{
-                  color: '#d32f2f',
-                  fontSize: '0.85rem',
-                  padding: '8px 12px',
-                  background: '#ffebee',
-                  borderRadius: '6px',
-                  margin: '10px 0',
-                }}
-              >
-                {videoFormError || action.error?.message}
-              </div>
-            )}
-
-            <div className="ad-form-actions" style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '16px' }}>
-              <button
-                type="button"
-                className="ad-btn ad-btn--ghost"
-                onClick={() => {
-                  setAddVideoOpen(false);
-                  setVideoFormError(null);
-                  action.setError(null);
-                }}
-                disabled={action.busy}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="ad-btn ad-btn--ghost"
-                disabled={!urlParseResult?.valid || action.busy}
-                onClick={() => handleSaveVideo('HIDDEN')}
-                title="Save video to gallery as hidden (draft)"
-              >
-                <span>Save as Hidden</span>
-              </button>
-              <button
-                type="button"
-                className="ad-btn ad-btn--primary"
-                disabled={!urlParseResult?.valid || action.busy}
-                onClick={() => handleSaveVideo('PUBLISHED')}
-                title="Publish video directly to public gallery"
-              >
-                {action.busy ? (
-                  <span>Saving...</span>
-                ) : (
-                  <>
-                    <AIcon name="plus" />
-                    <span>Publish Video</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
-
-      {/* =========================================================================
-          MODAL 3: VIEW MEDIA LIGHTBOX
-          ========================================================================= */}
-      {viewingMedia && (
-        <Modal open={!!viewingMedia} title={viewingMedia.title || viewingMedia.originalFileName} onClose={() => setViewingMedia(null)}>
-          <div style={{ textAlign: 'center', background: '#000', borderRadius: '8px', overflow: 'hidden' }}>
-            {viewingMedia.mediaType === 'IMAGE' ? (
-              <img
-                src={viewingMedia.publicUrl}
-                alt={viewingMedia.title || viewingMedia.originalFileName}
-                style={{ maxWidth: '100%', maxHeight: '70vh', display: 'block', margin: '0 auto' }}
-              />
-            ) : (
-              <video
-                src={viewingMedia.publicUrl}
-                controls
-                autoPlay
-                playsInline
-                style={{ width: '100%', maxHeight: '70vh', display: 'block' }}
-              />
-            )}
+      {/* ===================== INSTAGRAM REELS ===================== */}
+      {tab === 'INSTAGRAM' && (
+        <section id="gm-panel-INSTAGRAM" role="tabpanel" aria-labelledby="gm-tab-INSTAGRAM" className="ad-gm-panel">
+          <div className="ad-stats ad-stats--3">
+            <StatCard icon="instagram" label="Total Reels" value={videoLoading ? '—' : vStats.total} foot={`${vStats.synced} with Instagram statistics`} />
+            <StatCard icon="eye" tone="gold" label="Published Reels" value={videoLoading ? '—' : vStats.published} foot="Shown in the website gallery" />
+            <StatCard icon="eyeOff" label="Hidden Reels" value={videoLoading ? '—' : vStats.hidden} foot="Not shown to visitors" />
           </div>
-          <div style={{ marginTop: '16px', fontSize: '0.85rem', color: '#555' }}>
-            <p><strong>Storage Key:</strong> {viewingMedia.storageKey}</p>
-            <p><strong>Public URL:</strong> <a href={viewingMedia.publicUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#7a1830' }}>{viewingMedia.publicUrl}</a></p>
-            <p><strong>File Size:</strong> {formatBytes(viewingMedia.sizeBytes)} · <strong>MIME:</strong> {viewingMedia.mimeType}</p>
+
+          <InstagramPanel status={igStatus} workerConfigured={api.gallery.workerConfigured()} refreshing={refreshing} onRefresh={refreshStats} canRefresh={vStats.synced > 0} syncedError={syncedError} busy={igBusy} onConnect={connectInstagram} onSync={syncInstagram} />
+
+          <div className="ad-gm-toolbar">
+            <label className="ad-search">
+              <AIcon name="search" size={18} />
+              <input type="search" placeholder="Search by caption, link or code" value={vQuery} onChange={(e) => setVQuery(e.target.value)} aria-label="Search Reels" />
+            </label>
+            <Segmented label="Post type" value={vType} onChange={setVType} options={[{ value: 'ALL', label: 'All posts' }, { value: 'REEL', label: 'Reels' }, { value: 'VIDEO', label: 'Video posts' }]} />
+            <Segmented label="Visibility" value={vStatus} onChange={setVStatus} options={[{ value: 'ALL', label: 'Any status' }, { value: 'PUBLISHED', label: `Published (${vStats.published})` }, { value: 'HIDDEN', label: `Hidden (${vStats.hidden})` }]} />
           </div>
-        </Modal>
+
+          {videoLoading ? (
+            <Loading rows={3} />
+          ) : videoError ? (
+            <ErrorNote error={videoError} onRetry={loadVideos} />
+          ) : !videos.length ? (
+            <div className="ad-card">
+              <Empty icon="instagram" title="No Instagram Reels added yet" text="Paste the link of a public Reel from your Instagram. Visitors play it with Instagram’s own player; nothing is downloaded." action={<button type="button" className="ad-btn ad-btn--primary ad-mt-s" onClick={() => setAddOpen(true)}><AIcon name="plus" /> Add Instagram Reel</button>} />
+            </div>
+          ) : !shownReels.length ? (
+            <div className="ad-card">
+              <Empty icon="search" title="No Reels match these filters" text="Try another search or show all Reels." action={<ClearFilters onClick={() => (setVQuery(''), setVType('ALL'), setVStatus('ALL'))} />} />
+            </div>
+          ) : (
+            <>
+              {vFiltered && <p className="ad-muted ad-gm-count">Showing {shownReels.length} of {vStats.total}</p>}
+              <div className="ad-gm-grid ad-gm-grid--reels">
+                {shownReels.map((item) => {
+                  const isBusy = busyId === item.id;
+                  const isPublished = item.status === 'PUBLISHED';
+                  const row = synced[item.shortcode];
+                  const pos = videos.findIndex((v) => v.id === item.id);
+                  return (
+                    <ReelPreview
+                      key={item.id}
+                      variant="admin"
+                      url={item.instagramUrl}
+                      postType={item.postType}
+                      details={reelDetails(row, igUser)}
+                      badges={
+                        <>
+                          <Badge status={isPublished ? 'completed' : 'draft'}>{isPublished ? 'Published' : 'Hidden'}</Badge>
+                          <Badge status="upcoming">{item.postType === 'REEL' ? 'Reel' : 'Video post'}</Badge>
+                        </>
+                      }
+                    >
+                      <p className="ad-gm-reel-note">
+                        {row ? (row.metricsAt || row.syncedAt ? `Statistics from Instagram, ${fmtDateTime(row.metricsAt || row.syncedAt)}` : 'Synced from Instagram') : 'Not synced from Instagram: statistics are not available for this Reel.'}
+                        {row && !row.available && ' · No longer available on Instagram'}
+                      </p>
+                      <p className="ad-gm-meta">
+                        <span>Added {fmtDateTime(item.createdAt)}</span>
+                      </p>
+                      <CardActions
+                        busy={isBusy}
+                        published={isPublished}
+                        onToggle={() => toggleVideo(item)}
+                        onUp={pos > 0 ? () => moveVideo(item, 'UP') : undefined}
+                        onDown={pos < videos.length - 1 ? () => moveVideo(item, 'DOWN') : undefined}
+                        onDelete={() => setDeletingVideo(item)}
+                        name="this Reel"
+                      />
+                    </ReelPreview>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </section>
       )}
 
-      {/* Confirm Deletion Modals */}
-      {deletingMedia && (
-        <Confirm
-          open={!!deletingMedia}
-          title="Delete Media from Cloudflare R2?"
-          text={`Are you sure you want to permanently delete "${deletingMedia.originalFileName}"? This will delete the object from Cloudflare R2 and remove its metadata. This action cannot be undone.`}
-          confirmLabel="Delete Media"
-          danger
-          busy={busyId === deletingMedia.id}
-          onConfirm={handleDeleteMediaConfirm}
-          onClose={() => setDeletingMedia(null)}
+      {uploadOpen && (
+        <UploadDialog
+          onClose={() => setUploadOpen(false)}
+          onDone={(n, status) => {
+            setUploadOpen(false);
+            setNotice({ tone: 'ok', text: `Uploaded ${n} file${n === 1 ? '' : 's'} to Cloudflare R2 (${status === 'PUBLISHED' ? 'published' : 'hidden'}).` });
+            void loadMedia();
+          }}
         />
       )}
 
+      {addOpen && (
+        <AddReelDialog
+          videos={videos}
+          onClose={() => setAddOpen(false)}
+          onDone={(v) => {
+            setAddOpen(false);
+            setNotice({ tone: 'ok', text: v.status === 'PUBLISHED' ? 'Reel added and published to the website gallery.' : 'Reel added as hidden.' });
+            void loadVideos();
+          }}
+        />
+      )}
+
+      {viewingMedia && (
+        <Modal open title={viewingMedia.title || viewingMedia.originalFileName} onClose={() => setViewingMedia(null)} wide>
+          <div className="ad-gm-viewer">
+            {viewingMedia.mediaType === 'IMAGE' ? (
+              <img src={viewingMedia.publicUrl} alt={viewingMedia.title || viewingMedia.originalFileName} />
+            ) : (
+              <video src={viewingMedia.publicUrl} controls autoPlay playsInline />
+            )}
+          </div>
+          <dl className="ad-kv ad-mt">
+            <div>
+              <dt>File</dt>
+              <dd>{viewingMedia.originalFileName} · {formatBytes(viewingMedia.sizeBytes)} · {viewingMedia.mimeType}</dd>
+            </div>
+            <div>
+              <dt>Public address</dt>
+              <dd className="ad-gm-break">
+                <a href={viewingMedia.publicUrl} target="_blank" rel="noopener noreferrer">{viewingMedia.publicUrl}</a>
+              </dd>
+            </div>
+            <div>
+              <dt>Storage key</dt>
+              <dd className="ad-gm-break">{viewingMedia.storageKey}</dd>
+            </div>
+          </dl>
+        </Modal>
+      )}
+
+      {deletingMedia && (
+        <Confirm
+          open
+          title="Delete this media?"
+          text={`“${deletingMedia.title || deletingMedia.originalFileName}” will be deleted from Cloudflare R2 and removed from the gallery. This can’t be undone.`}
+          confirmLabel="Delete"
+          danger
+          busy={busyId === deletingMedia.id}
+          onConfirm={deleteMedia}
+          onClose={() => setDeletingMedia(null)}
+        />
+      )}
       {deletingVideo && (
         <Confirm
-          open={!!deletingVideo}
-          title="Delete Instagram Post?"
-          text="Remove this Instagram video post from your gallery?"
-          confirmLabel="Delete Post"
+          open
+          title="Remove this Reel from the gallery?"
+          text="It is only removed from the website gallery; the Reel stays on Instagram."
+          confirmLabel="Remove"
           danger
           busy={busyId === deletingVideo.id}
-          onConfirm={handleDeleteVideoConfirm}
+          onConfirm={deleteVideo}
           onClose={() => setDeletingVideo(null)}
         />
       )}
     </div>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+
+function GmTab({ id, active, onSelect, icon, label, count }: { id: Tab; active: Tab; onSelect: (t: Tab) => void; icon: AIconName; label: string; count: number }) {
+  const on = active === id;
+  return (
+    <button type="button" role="tab" id={`gm-tab-${id}`} aria-selected={on} aria-controls={`gm-panel-${id}`} className={`ad-gm-tab ${on ? 'is-active' : ''}`} onClick={() => onSelect(id)}>
+      <AIcon name={icon} size={18} />
+      <span>{label}</span>
+      <span className="ad-gm-tab-count">{count}</span>
+    </button>
+  );
+}
+
+function ClearFilters({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" className="ad-btn ad-btn--soft ad-btn--sm ad-mt-s" onClick={onClick}>
+      Clear filters
+    </button>
+  );
+}
+
+function CardActions({ busy, published, onToggle, onUp, onDown, onDelete, name }: { busy: boolean; published: boolean; onToggle: () => void; onUp?: () => void; onDown?: () => void; onDelete: () => void; name: string }) {
+  return (
+    <div className="ad-gm-actions">
+      <button type="button" className={`ad-btn ad-btn--sm ${published ? 'ad-btn--ghost' : 'ad-btn--primary'}`} disabled={busy} onClick={onToggle}>
+        <AIcon name={published ? 'eyeOff' : 'check'} size={15} /> {published ? 'Hide' : 'Publish'}
+      </button>
+      <span className="ad-gm-actions-end">
+        <button type="button" className="ad-btn ad-btn--ghost ad-btn--sm ad-gm-icon" disabled={busy || !onUp} onClick={onUp} aria-label={`Move ${name} earlier`} title="Move earlier">
+          <AIcon name="arrowUp" size={15} />
+        </button>
+        <button type="button" className="ad-btn ad-btn--ghost ad-btn--sm ad-gm-icon" disabled={busy || !onDown} onClick={onDown} aria-label={`Move ${name} later`} title="Move later">
+          <AIcon name="arrowDown" size={15} />
+        </button>
+        <button type="button" className="ad-btn ad-btn--ghost ad-btn--sm ad-gm-icon ad-gm-del" disabled={busy} onClick={onDelete} aria-label={`Delete ${name}`} title="Delete">
+          <AIcon name="trash" size={15} />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/** Where Reel statistics come from, and what is missing for them. */
+function InstagramPanel({ status, workerConfigured, refreshing, onRefresh, canRefresh, syncedError, busy, onConnect, onSync }: { status: InstagramStatus | null; workerConfigured: boolean; refreshing: boolean; onRefresh: () => void; canRefresh: boolean; syncedError: string | null; busy: boolean; onConnect: () => void; onSync: () => void }) {
+  let tone: 'ok' | 'info' = 'info';
+  let text: ReactNode;
+  if (!workerConfigured) {
+    text = <>Statistics (views, likes, comments) come from the Instagram API through the Instagram Worker, which this site build doesn’t know yet (<code>VITE_INSTAGRAM_API_URL</code> is empty). Reels still play with Instagram’s own player; their statistics show as “Not available”.</>;
+  } else if (!status?.connected) {
+    text = <>Instagram is not connected, so Reel statistics are “Not available”. Connect a Business or Creator Instagram account to the Worker, then sync, to show real views, likes and comments.</>;
+  } else if (status.needsReconnect) {
+    text = <>Instagram (@{status.username}) needs to be reconnected before statistics can be refreshed.</>;
+  } else {
+    tone = 'ok';
+    text = <>Connected to Instagram as <strong>@{status.username}</strong>{status.accountType ? ` (${status.accountType.toLowerCase()} account)` : ''}. Statistics are Instagram’s own numbers{status.lastSyncAt ? `; last sync ${fmtDateTime(status.lastSyncAt)}` : ''}.</>;
+  }
+  return (
+    <div className={`ad-gm-ig ad-gm-ig--${tone}`}>
+      <span className="ad-gm-ig-ico" aria-hidden="true">
+        <AIcon name="instagram" size={20} />
+      </span>
+      <p className="ad-gm-ig-text">
+        {text}
+        {syncedError && <span className="ad-gm-ig-err"> Couldn’t read the synced Instagram details: {syncedError}</span>}
+      </p>
+      {workerConfigured && (
+        <span className="ad-gm-ig-actions">
+          {(!status?.connected || status.needsReconnect) && (
+            <button type="button" className="ad-btn ad-btn--primary ad-btn--sm" onClick={onConnect} disabled={busy}>
+              <AIcon name="instagram" size={15} /> {status?.needsReconnect ? 'Reconnect Instagram' : 'Connect Instagram'}
+            </button>
+          )}
+          {status?.connected && !status.needsReconnect && (
+            <>
+              <button type="button" className="ad-btn ad-btn--ghost ad-btn--sm" onClick={onSync} disabled={busy || status.syncing}>
+                <AIcon name="repeat" size={15} /> {busy || status.syncing ? 'Syncing…' : 'Sync now'}
+              </button>
+              <button type="button" className="ad-btn ad-btn--soft ad-btn--sm" onClick={onRefresh} disabled={refreshing || !canRefresh} title={canRefresh ? 'Ask Instagram for the latest views, likes and comments' : 'No synced Reels to refresh'}>
+                <AIcon name="refresh" size={15} /> {refreshing ? 'Refreshing…' : 'Refresh stats'}
+              </button>
+            </>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- upload to Cloudflare R2 ---------------- */
+function UploadDialog({ onClose, onDone }: { onClose: () => void; onDone: (n: number, status: MediaPublishStatus) => void }) {
+  const [type, setType] = useState<MediaType>('IMAGE');
+  const [files, setFiles] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [status, setStatus] = useState<MediaPublishStatus>('PUBLISHED');
+  const [progress, setProgress] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const previewsRef = useRef<string[]>([]);
+
+  const setPreviewUrls = (urls: string[]) => {
+    previewsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    previewsRef.current = urls;
+    setPreviews(urls);
+  };
+  useEffect(() => () => previewsRef.current.forEach((u) => URL.revokeObjectURL(u)), []);
+
+  const reset = () => {
+    setFiles([]);
+    setPreviewUrls([]);
+    if (input.current) input.current.value = '';
+  };
+  const pick = (list: File[]) => {
+    setError(null);
+    for (const f of list) {
+      const v = validateMediaFile(f);
+      if (!v.valid) {
+        setError(v.error || 'This file type or size is not supported.');
+        return reset();
+      }
+    }
+    setFiles(list);
+    setPreviewUrls(list.map((f) => URL.createObjectURL(f)));
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!files.length) return setError('Choose at least one file to upload.');
+    setError(null);
+    setProgress(0);
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        await api.media.upload(f, { title: title.trim() || f.name.replace(/\.[^/.]+$/, ''), category: type === 'IMAGE' ? category : undefined, status }, (pct) =>
+          setProgress(Math.round(((i + pct / 100) / files.length) * 100)),
+        );
+      }
+      onDone(files.length, status);
+    } catch (err) {
+      setError(asApiError(err).message || 'The upload failed. Please try again.');
+      setProgress(null);
+    }
+  };
+  const uploading = progress !== null;
+
+  return (
+    <Modal
+      open
+      title="Upload Media"
+      onClose={() => !uploading && onClose()}
+      footer={
+        <>
+          <button type="button" className="ad-btn ad-btn--ghost" onClick={onClose} disabled={uploading}>
+            Cancel
+          </button>
+          <button type="submit" form="gm-upload" className="ad-btn ad-btn--primary" disabled={!files.length || uploading}>
+            <AIcon name="plus" /> {uploading ? 'Uploading…' : `Upload${files.length > 1 ? ` ${files.length} files` : ''}`}
+          </button>
+        </>
+      }
+    >
+      <form id="gm-upload" onSubmit={submit} className="ad-form-grid">
+        <Segmented
+          className="ad-span-2 ad-seg--full"
+          label="What are you uploading?"
+          value={type}
+          onChange={(v) => {
+            setType(v);
+            reset();
+          }}
+          options={[
+            { value: 'IMAGE', label: 'Images (JPG, PNG, WEBP)', icon: 'images' },
+            { value: 'VIDEO', label: 'Video (MP4, WebM)', icon: 'play' },
+          ]}
+        />
+        <Field label={type === 'IMAGE' ? 'Images' : 'Video file'} className="ad-span-2" hint={type === 'IMAGE' ? 'Up to 10 MB each; you can choose several.' : 'One video, up to 100 MB.'}>
+          {(p) => (
+            <input
+              {...p}
+              ref={input}
+              type="file"
+              className="ad-input"
+              multiple={type === 'IMAGE'}
+              accept={type === 'IMAGE' ? 'image/jpeg,image/png,image/webp,image/svg+xml' : 'video/mp4,video/webm,video/quicktime'}
+              onChange={(e) => pick(Array.from(e.target.files || []))}
+              disabled={uploading}
+            />
+          )}
+        </Field>
+        {previews.length > 0 && (
+          <div className="ad-span-2 ad-gm-previews">
+            {type === 'IMAGE' ? previews.map((u, i) => <img key={u} src={u} alt={files[i]?.name || ''} />) : <video src={previews[0]} controls playsInline />}
+            <p className="ad-muted">{files.map((f) => `${f.name} (${formatBytes(f.size)})`).join(', ')}</p>
+          </div>
+        )}
+        <Field label="Title (optional)" hint="Shown on the gallery card; the file name is used if empty.">
+          {(p) => <input {...p} className="ad-input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} placeholder="e.g. Bridal half-up styling" disabled={uploading} />}
+        </Field>
+        {type === 'IMAGE' ? (
+          <Field label="Category">
+            {(p) => (
+              <select {...p} className="ad-select" value={category} onChange={(e) => setCategory(e.target.value)} disabled={uploading}>
+                {CATEGORIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            )}
+          </Field>
+        ) : (
+          <span />
+        )}
+        <Segmented className="ad-span-2" label="Visibility" value={status} onChange={setStatus} options={[{ value: 'PUBLISHED', label: 'Publish now' }, { value: 'HIDDEN', label: 'Keep hidden' }]} />
+        {uploading && (
+          <div className="ad-span-2 ad-gm-progress" role="progressbar" aria-valuenow={progress ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label="Upload progress">
+            <span style={{ width: `${progress}%` }} />
+            <em>Uploading to Cloudflare R2… {progress}%</em>
+          </div>
+        )}
+        {error && <p className="ad-alert ad-alert--error ad-span-2">{error}</p>}
+      </form>
+    </Modal>
+  );
+}
+
+/* ---------------- add an Instagram Reel by link ---------------- */
+function AddReelDialog({ videos, onClose, onDone }: { videos: GalleryVideo[]; onClose: () => void; onDone: (v: GalleryVideo) => void }) {
+  const action = useAction();
+  const [url, setUrl] = useState('');
+  const parsed = useMemo(() => {
+    if (!url.trim()) return null;
+    const r = parseInstagramUrl(url);
+    if (r.valid && videos.some((v) => v.id === r.docId || v.shortcode === r.shortcode)) return { valid: false as const, error: 'This Reel is already in your gallery.' };
+    return r;
+  }, [url, videos]);
+
+  const save = async (status: VideoStatus) => {
+    if (!parsed?.valid) return;
+    const v = await action.run(() => api.videos.create({ url: parsed.canonicalUrl, status }));
+    if (v) onDone(v);
+  };
+
+  return (
+    <Modal
+      open
+      title="Add Instagram Reel"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="ad-btn ad-btn--ghost" onClick={onClose} disabled={action.busy}>
+            Cancel
+          </button>
+          <button type="button" className="ad-btn ad-btn--soft" disabled={!parsed?.valid || action.busy} onClick={() => save('HIDDEN')}>
+            Save as hidden
+          </button>
+          <button type="button" className="ad-btn ad-btn--primary" disabled={!parsed?.valid || action.busy} onClick={() => save('PUBLISHED')}>
+            <AIcon name="plus" /> {action.busy ? 'Saving…' : 'Add & publish'}
+          </button>
+        </>
+      }
+    >
+      <form
+        className="ad-form-grid"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save('PUBLISHED');
+        }}
+      >
+        <Field label="Instagram Reel link" className="ad-span-2" hint="A public Reel or video post, e.g. https://www.instagram.com/reel/ABC123xyz/" error={parsed && !parsed.valid ? parsed.error : undefined}>
+          {(p) => <input {...p} type="url" className="ad-input" placeholder="https://www.instagram.com/reel/…" value={url} onChange={(e) => setUrl(e.target.value)} autoFocus />}
+        </Field>
+        {parsed?.valid && (
+          <div className="ad-span-2 ad-gm-add-preview">
+            <ReelPreview variant="admin" url={parsed.canonicalUrl} postType={parsed.postType} showMetrics={false} />
+            <p className="ad-muted">Press “Play here” to check it is the right Reel. If Instagram doesn’t show it, the Reel may be private or not allow embedding.</p>
+          </div>
+        )}
+        {action.error && <p className="ad-alert ad-alert--error ad-span-2">{action.error.message}</p>}
+      </form>
+    </Modal>
   );
 }

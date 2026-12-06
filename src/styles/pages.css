@@ -305,6 +305,12 @@
 .rdetail-title { font-family: var(--serif); font-weight: 300; font-size: clamp(38px, 4.6vw, 68px); line-height: 1.05; margin: 18px 0 22px; text-wrap: balance; }
 .rdetail-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: clamp(32px, 4vw, 48px); }
 .rdetail-tags li { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border: 1px solid var(--line); font-size: 10.5px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); }
+.rdetail-tags { margin-bottom: 18px; }
+.rdetail-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 420px; margin: 0 0 clamp(32px, 4vw, 48px); }
+.rdetail-stats > div { border: 1px solid var(--line); padding: 10px 12px; background: var(--paper-3); min-width: 0; }
+.rdetail-stats dt { font-size: 10.5px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); }
+.rdetail-stats dd { margin: 4px 0 0; font-size: 18px; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rdetail-stats .is-na dd { font-size: 12px; color: var(--muted); line-height: 1.9; }
 .rdetail-label { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; font-size: 11px; letter-spacing: 0.24em; text-transform: uppercase; color: var(--text); }
 .rdetail-label span { font-family: var(--serif); font-size: 22px; letter-spacing: 0; color: var(--accent); font-style: italic; }
 .rdetail-label::after { content: ''; flex: 1; height: 1px; background: var(--line); }

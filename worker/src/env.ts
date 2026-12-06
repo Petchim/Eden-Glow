@@ -34,6 +34,8 @@ export interface Env {
   INSTAGRAM_APP_ID: string;
   INSTAGRAM_REDIRECT_URI: string;
   ADMIN_ORIGINS: string;
+  /** "on" = also ask for instagram_business_manage_insights (Reel views). Needs a reconnect. */
+  INSTAGRAM_INSIGHTS?: string;
   INSTAGRAM_APP_SECRET: string;
   TOKEN_KEY: string;
   SYNC_BOT_EMAIL: string;

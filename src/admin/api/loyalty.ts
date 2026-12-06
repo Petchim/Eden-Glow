@@ -40,7 +40,36 @@ import {
 const demoOnly = () => {
   throw new ApiError(503, 'Eden Glow Rewards works only with the real Firebase backend (it is not available in demo mode).');
 };
-const guard = <A extends unknown[], R>(fn: (...args: A) => Promise<R>) => (USING_MOCK ? (demoOnly as unknown as (...args: A) => Promise<R>) : adminGuard(fn));
+/**
+ * The owner is already verified when Firestore refuses a rewards read, so a refusal means the
+ * Firestore rules in use don't include the Eden Glow Rewards section (they were not published yet).
+ * Say exactly that instead of the generic "sign in again".
+ */
+export const REWARDS_RULES_MESSAGE =
+  'Your owner account is signed in and verified, but Firestore refused to read the rewards data. The Firestore rules published in Firebase do not include the Eden Glow Rewards section yet — publish firestore.rules (firebase deploy --only firestore:rules) to switch it on.';
+export function explainRewardsError(e: unknown): unknown {
+  if (e instanceof ApiError && e.status === 403 && e.code === 'rules-denied') return new ApiError(403, REWARDS_RULES_MESSAGE, undefined, 'rules-denied');
+  return e;
+}
+const guard = <A extends unknown[], R>(fn: (...args: A) => Promise<R>) => {
+  if (USING_MOCK) return demoOnly as unknown as (...args: A) => Promise<R>;
+  const guarded = adminGuard(fn);
+  return async (...args: A): Promise<R> => {
+    try {
+      return (await guarded(...args)) as R;
+    } catch (e) {
+      throw explainRewardsError(e);
+    }
+  };
+};
+
+/** One line of the Rewards setup checklist. */
+export interface SetupCheck {
+  id: 'owner' | 'rules' | 'workerUrl' | 'worker' | 'bot';
+  label: string;
+  ok: boolean | null;
+  detail: string;
+}
 
 /** POST to the Worker as the signed-in owner; its messages are written for the owner. */
 async function worker<T>(path: string, body: unknown = {}): Promise<T> {
@@ -82,10 +111,44 @@ export async function readProgram(): Promise<LoyaltySettings> {
   return { ...base, ...s, serviceCoins: s.serviceCoins || {}, whatsapp: { ...base.whatsapp, ...(s.whatsapp || {}), templates: { ...base.whatsapp.templates, ...(s.whatsapp?.templates || {}) } } };
 }
 
+/**
+ * What is and isn't set up, checked one step at a time so the owner sees the exact missing piece
+ * (owner record → Firestore rules → Worker address → Worker reachable → Loyalty Bot secrets).
+ */
+async function diagnose(): Promise<SetupCheck[]> {
+  const checks: SetupCheck[] = [];
+  const owner = await adminGuard(async () => true)().then(
+    () => ({ ok: true, detail: 'Signed in with the account listed in admins/{uid}.' }),
+    (e) => ({ ok: false, detail: asMessage(e) }),
+  );
+  checks.push({ id: 'owner', label: 'Owner account', ...owner });
+  if (!owner.ok) return checks;
+  const rules = await getDoc(doc(db(), 'loyaltySettings', 'program')).then(
+    () => ({ ok: true, detail: 'Firestore lets the owner read rewards data.' }),
+    (e) =>
+      (e as { code?: string })?.code === 'permission-denied'
+        ? { ok: false, detail: 'The published Firestore rules have no Eden Glow Rewards section. Publish firestore.rules.' }
+        : { ok: null, detail: `Could not check: ${asMessage(e)}` },
+  );
+  checks.push({ id: 'rules', label: 'Firestore rules for Rewards', ...rules });
+  checks.push({ id: 'workerUrl', label: 'Rewards Worker address', ok: !!workerUrl, detail: workerUrl ? 'VITE_WORKER_URL is set in this build.' : 'VITE_WORKER_URL is empty in this build (Cloudflare Pages → Settings → Variables), so saving and crediting coins cannot work yet.' });
+  if (!workerUrl) return checks;
+  const st = await worker<WorkerStatus>('/loyalty/status').then(
+    (r) => ({ r, err: null as string | null }),
+    (e) => ({ r: null, err: asMessage(e) }),
+  );
+  checks.push({ id: 'worker', label: 'Rewards Worker reachable', ok: !!st.r, detail: st.r ? 'The Worker answered and accepted your owner sign-in.' : st.err || 'No answer.' });
+  if (st.r) checks.push({ id: 'bot', label: 'Loyalty Bot secrets', ok: st.r.botConfigured, detail: st.r.botConfigured ? 'LOYALTY_BOT_EMAIL / LOYALTY_BOT_PASSWORD are set on the Worker.' : 'Set LOYALTY_BOT_EMAIL and LOYALTY_BOT_PASSWORD as Worker secrets.' });
+  return checks;
+}
+const asMessage = (e: unknown) => (e instanceof Error ? e.message : 'Unknown error');
+
 export const loyaltyApi = {
   available: !USING_MOCK,
   newKey: key,
   status: guard(() => worker<WorkerStatus>('/loyalty/status')),
+  /** Step-by-step setup check (never throws; each step says what is missing). */
+  diagnose: USING_MOCK ? async (): Promise<SetupCheck[]> => [] : diagnose,
 
   settings: {
     get: guard(readProgram),

@@ -49,7 +49,7 @@ export const post = (id: string, over: Partial<RawMedia> = {}, at = Date.parse('
 /** A fake Instagram account, newest first. `sig` changes every "6 hours" like real signed links. */
 /** linkTtlHours: like real Instagram links, each fetched link expires that long after the fetch (oe=…). */
 export function fakeInstagram(initial: RawMedia[], opts: { now?: () => Date; linkTtlHours?: number } = {}) {
-  const state = { posts: [...initial], sig: 1, calls: { pages: 0, single: 0, refresh: 0, other: 0 } };
+  const state = { posts: [...initial], sig: 1, calls: { pages: 0, single: 0, refresh: 0, insights: 0, other: 0 }, views: new Map<string, number>(), insightsDenied: false };
   const link = (u: string | undefined) => {
     if (!u) return u;
     let out = u.replace(/sig=\d+/, `sig=${state.sig}`);
@@ -75,6 +75,13 @@ export function fakeInstagram(initial: RawMedia[], opts: { now?: () => Date; lin
     if (u.pathname.endsWith('/refresh_access_token')) {
       state.calls.refresh += 1;
       return Response.json({ access_token: 'REFRESHED', expires_in: 5184000 });
+    }
+    const ins = /\/v[\d.]+\/(\w+)\/insights$/.exec(u.pathname);
+    if (ins) {
+      state.calls.insights += 1;
+      if (state.insightsDenied) return Response.json({ error: { message: 'Application does not have permission for this action', code: 10 } }, { status: 403 });
+      const v = state.views.get(ins[1]);
+      return Response.json({ data: v === undefined ? [] : [{ name: 'views', period: 'lifetime', values: [{ value: v }] }] });
     }
     const single = /\/v[\d.]+\/(\w+)$/.exec(u.pathname);
     if (single) {
@@ -135,6 +142,18 @@ export function memoryRepo(budget: Budget) {
         stats.writes += 1;
       }
       return items.length;
+    },
+    async updateMetrics(rows, now) {
+      if (!rows.length) return 0;
+      await chunks(rows.length);
+      for (const { m, viewCount } of rows) {
+        const d = docs.get(media(m.igId));
+        if (!d) continue;
+        const { unavailableSince: _u, ...rest } = d;
+        docs.set(media(m.igId), { ...rest, ...m, syncedAt: now.toISOString(), metricsAt: now.toISOString(), ...(viewCount !== undefined ? { viewCount } : {}) });
+        stats.writes += 1;
+      }
+      return rows.length;
     },
     async markUnavailable(igIds, now) {
       if (!igIds.length) return 0;
@@ -205,7 +224,7 @@ export function memoryRepo(budget: Budget) {
 }
 
 /** A complete sync context: fake Instagram + memory Firestore + memory KV, all on one budget. */
-export async function harness(posts: RawMedia[], opts: { now?: () => Date; limit?: number; linkTtlHours?: number } = {}) {
+export async function harness(posts: RawMedia[], opts: { now?: () => Date; limit?: number; linkTtlHours?: number; insights?: boolean } = {}) {
   const ig = fakeInstagram(posts, { now: opts.now, linkTtlHours: opts.linkTtlHours });
   const kv = memoryKV();
   const key = await testKey();
@@ -218,7 +237,7 @@ export async function harness(posts: RawMedia[], opts: { now?: () => Date; limit
   const ctx = (): SyncContext => ({
     kv: kv.kv,
     repo: fs.repo,
-    graph: createGraphClient({ appId: 'APP', appSecret: 'SECRET', redirectUri: 'https://w.example/cb', fetch: (u, i) => budget.fetch(u, i) }),
+    graph: createGraphClient({ appId: 'APP', appSecret: 'SECRET', redirectUri: 'https://w.example/cb', fetch: (u, i) => budget.fetch(u, i), insights: opts.insights }),
     budget: { remaining: () => budget.remaining() },
     key,
     now: opts.now,
@@ -234,7 +253,7 @@ export async function harness(posts: RawMedia[], opts: { now?: () => Date; limit
 
 export const synced = (m: Partial<SyncedMediaFields> & { igId: string }): SyncedMediaFields => ({
   source: 'instagram', accountId: 'acct', kind: 'image', productType: 'FEED', isReel: false, mediaUrl: null, thumbnailUrl: null,
-  permalink: `https://www.instagram.com/p/${m.igId}/`, caption: '', takenAt: '2026-11-01T00:00:00.000Z', children: [], available: true, likeCount: null, ...m,
+  permalink: `https://www.instagram.com/p/${m.igId}/`, caption: '', takenAt: '2026-11-01T00:00:00.000Z', children: [], available: true, likeCount: null, commentsCount: null, ...m,
 });
 
 /** The public gallery exactly as the website assembles it: front + every page, in display order. */

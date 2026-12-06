@@ -35,6 +35,12 @@ export interface GalleryMediaRow {
   syncedAt: string | null;
   /** Instagram like count when available (null = Instagram didn't provide one). */
   likeCount: number | null;
+  /** Instagram comment count when available. */
+  commentsCount: number | null;
+  /** Reel views from Instagram insights (needs the optional insights permission). */
+  viewCount: number | null;
+  /** When the counts were last read from Instagram. */
+  metricsAt: string | null;
   /* owner-managed */
   status: MediaStatus;
   category: MediaCategory | null;
@@ -105,6 +111,14 @@ export interface SyncRunRow {
   error: { code: SyncErrorCode; message: string } | null;
 }
 
+/** Answer of "Refresh stats": the counts Instagram returned, per post. */
+export interface MetricsRefresh {
+  results: { id: string; found: boolean; likeCount: number | null; commentsCount: number | null; viewCount: number | null }[];
+  /** ok = views were read; not-enabled = insights switched off on the Worker; not-permitted = Instagram refused the insights permission. */
+  viewsStatus: 'ok' | 'not-enabled' | 'not-permitted' | 'unavailable';
+  metricsAt: string;
+}
+
 export interface GalleryAdminApi {
   status(): Promise<InstagramStatus>;
   /** Totals for the summary cards. */
@@ -119,4 +133,10 @@ export interface GalleryAdminApi {
   connect(): Promise<{ url: string }>;
   disconnect(): Promise<void>;
   syncNow(retryOf?: string): Promise<SyncRunRow>;
+  /** Synced Instagram posts for these shortcodes (matched by permalink), keyed by shortcode. */
+  byShortcodes(codes: string[]): Promise<Record<string, GalleryMediaRow>>;
+  /** Fresh likes, comments and Reel views from Instagram, through the Worker (≤8 posts). */
+  refreshMetrics(ids: string[]): Promise<MetricsRefresh>;
+  /** True when the Instagram Worker address is configured in this build. */
+  workerConfigured(): boolean;
 }

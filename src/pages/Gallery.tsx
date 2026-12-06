@@ -8,7 +8,9 @@ import CtaBand from '../components/CtaBand.tsx';
 import SectionTitle from '../components/ui/SectionTitle.tsx';
 import Reveal from '../components/ui/Reveal.tsx';
 import Icon from '../components/ui/Icon.tsx';
-import InstagramEmbed from '../components/InstagramEmbed.tsx';
+import ReelPreview from '../components/ReelPreview.tsx';
+import { findSyncedReels, toReelDetails } from '../lib/reelLookup.ts';
+import { BUSINESS } from '../config/business.ts';
 import { listPublishedR2Media, listPublishedVideos } from '../lib/publicGallery.ts';
 import type { GalleryVideo } from '../types/video.ts';
 import type { R2MediaItem } from '../types/media.ts';
@@ -34,6 +36,8 @@ export default function Gallery() {
   const [loading, setLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [reloadAttempt, setReloadAttempt] = useState(0);
+  // Instagram details (thumbnail, caption, real counts) for curated Reels the Instagram API has synced
+  const [reelDetails, setReelDetails] = useState<Map<string, GalleryImage>>(new Map());
 
   // Tab switcher
   const onSelectTab = (tab: GalleryTab) => {
@@ -93,6 +97,16 @@ export default function Gallery() {
       active = false;
     };
   }, [reloadAttempt]);
+
+  useEffect(() => {
+    if (!instagramVideos.length) return undefined;
+    let active = true;
+    findSyncedReels(instagramVideos.map((v) => v.shortcode)).then((m) => active && setReelDetails(m));
+    return () => {
+      active = false;
+    };
+  }, [instagramVideos]);
+  const igHandle = BUSINESS.instagramHandle.replace(/^@/, '').trim() || null;
 
   // Uploaded R2 videos
   const r2Videos = useMemo(() => r2Media.filter((m) => m.mediaType === 'VIDEO'), [r2Media]);
@@ -247,30 +261,20 @@ export default function Gallery() {
                     </article>
                   ))}
 
-                  {/* Curated Instagram Embeds */}
-                  {instagramVideos.map((vid) => (
-                    <article key={vid.id} className="gpage-video-card">
-                      <div className="gpage-video-embed">
-                        <InstagramEmbed url={vid.instagramUrl} type={vid.postType} captioned={false} maxWidth={460} />
-                      </div>
-                      <div className="gpage-video-meta">
-                        <span className="gpage-video-badge">
-                          <Icon name="instagram" size={13} />
-                          <span>{vid.postType === 'REEL' ? 'Instagram Reel' : 'Instagram Video'}</span>
-                        </span>
-                        <a
-                          href={vid.instagramUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="gpage-video-link"
-                          aria-label="Watch on Instagram (opens in a new tab)"
-                        >
-                          <span>Watch on Instagram</span>
-                          <Icon name="arrow" size={12} />
-                        </a>
-                      </div>
-                    </article>
-                  ))}
+                  {/* Curated Instagram Reels: Instagram's own player on demand, real counts when synced */}
+                  {instagramVideos.map((vid) => {
+                    const synced = reelDetails.get(vid.shortcode);
+                    return (
+                      <ReelPreview
+                        key={vid.id}
+                        className="gpage-reel"
+                        url={vid.instagramUrl}
+                        postType={vid.postType}
+                        details={synced ? toReelDetails(synced, igHandle) : igHandle ? { username: igHandle } : null}
+                        showMetrics={!!synced}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </div>

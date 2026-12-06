@@ -1,0 +1,88 @@
+/* Instagram Reel preview card (admin + public). Eden Glow palette: cream, burgundy, blush. */
+.rp {
+  --rp-wine: #7a1830;
+  --rp-wine-2: #8f203a;
+  --rp-blush: #fbeeec;
+  --rp-blush-2: #f4d9d2;
+  --rp-cream: #fffbf8;
+  --rp-ink: #3a1f1f;
+  --rp-muted: #6f5552;
+  --rp-line: #f0dedb;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--rp-cream);
+  border: 1px solid var(--rp-line);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(122, 24, 48, 0.04), 0 10px 26px -16px rgba(122, 24, 48, 0.22);
+  color: var(--rp-ink);
+}
+
+/* ----- media area: fixed 9:16 until the player reports its real height ----- */
+.rp-media { position: relative; aspect-ratio: 9 / 14; background: var(--rp-blush-2); overflow: hidden; }
+.rp--admin .rp-media { aspect-ratio: 4 / 5; }
+.rp-media.is-playing { aspect-ratio: auto; min-height: 320px; background: #fff; }
+.rp-poster { position: absolute; inset: 0; }
+.rp-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rp-placeholder {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: radial-gradient(120% 80% at 20% 0%, #fbe1e4 0%, transparent 60%), linear-gradient(160deg, #f8e3e1 0%, #f1cfcf 55%, #e9b8bf 100%);
+  color: var(--rp-wine); font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase;
+}
+.rp-badges { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; gap: 6px; flex-wrap: wrap; z-index: 2; }
+
+.rp-play {
+  position: absolute; inset: 0; z-index: 1; border: 0; padding: 0; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: linear-gradient(180deg, rgba(58, 15, 25, 0) 40%, rgba(58, 15, 25, 0.45) 100%);
+  color: #fff; font: inherit;
+}
+.rp-play-ico {
+  width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255, 251, 248, 0.94); color: var(--rp-wine);
+  box-shadow: 0 10px 24px -8px rgba(58, 15, 25, 0.5); transition: transform 0.2s ease;
+}
+.rp-play-ico svg { margin-left: 3px; }
+.rp-play-text { font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); }
+.rp-play:hover .rp-play-ico, .rp-play:focus-visible .rp-play-ico { transform: scale(1.07); }
+.rp-play:focus-visible { outline: 3px solid #e29aa8; outline-offset: -3px; }
+
+.rp-overlay {
+  position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 18px; text-align: center; background: rgba(255, 251, 248, 0.88); backdrop-filter: blur(2px); font-size: 13.5px; color: var(--rp-muted);
+}
+.rp-overlay strong { color: var(--rp-wine); font-weight: 600; font-size: 14.5px; }
+.rp-overlay-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+.rp-spinner { width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--rp-blush-2); border-top-color: var(--rp-wine); animation: rp-spin 0.9s linear infinite; }
+@keyframes rp-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rp-spinner { animation-duration: 2.5s; } .rp-play-ico { transition: none; } }
+
+.rp-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; pointer-events: none; background: #fff; }
+.rp-frame.is-ready { position: relative; display: block; opacity: 1; pointer-events: auto; }
+
+.rp-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--rp-wine);
+  background: var(--rp-wine); color: #fff; font: inherit; font-size: 13px; text-decoration: none; cursor: pointer;
+}
+.rp-btn:hover { background: var(--rp-wine-2); }
+.rp-btn--ghost { background: transparent; color: var(--rp-wine); }
+.rp-btn--ghost:hover { background: var(--rp-blush); }
+
+/* ----- details ----- */
+.rp-body { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; min-width: 0; }
+.rp-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--rp-muted); }
+.rp-kind { display: inline-flex; align-items: center; gap: 5px; color: var(--rp-wine); font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.rp-caption { margin: 0; font-size: 14px; line-height: 1.45; color: var(--rp-ink); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.rp-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.rp-metrics > div { background: var(--rp-blush); border-radius: 10px; padding: 8px 8px 7px; min-width: 0; text-align: center; }
+.rp-metrics dt { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--rp-muted); }
+.rp-metrics dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; color: var(--rp-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rp-metrics .is-na dd { font-size: 11.5px; font-weight: 400; color: var(--rp-muted); line-height: 1.6; }
+.rp-links { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.rp-open { display: inline-flex; align-items: center; gap: 6px; color: var(--rp-wine); text-decoration: none; font-weight: 500; }
+.rp-open:hover { text-decoration: underline; }
+.rp-link-btn { border: 0; background: none; padding: 0; color: var(--rp-muted); font: inherit; font-size: 12.5px; cursor: pointer; text-decoration: underline; }
+
+.rp--public .rp-body { padding: 16px 18px 18px; }
+.rp--public .rp-caption { font-size: 15px; }

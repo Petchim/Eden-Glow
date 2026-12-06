@@ -6,6 +6,7 @@ import { useApi } from '../../hooks.ts';
 import { num } from '../../lib/format.ts';
 import { OPEN_STATUSES } from '../../lib/loyalty.ts';
 import { RewardsHeader } from './shared.tsx';
+import SetupStatus from './SetupStatus.tsx';
 
 const since = (days: number) => new Date(Date.now() - days * 86400e3).toISOString();
 
@@ -58,6 +59,7 @@ export default function RewardsDashboard() {
         }
       />
       <ErrorNote error={error} onRetry={reload} />
+      {(error || (data && !data.status?.botConfigured)) && <SetupStatus />}
       {loading && !data ? (
         <Loading rows={4} />
       ) : data ? (

@@ -91,6 +91,19 @@ export async function getPublishedMedia(id: string): Promise<GalleryImage | null
 }
 
 /**
+ * Published, still-available synced posts whose Instagram permalink is one of `links`
+ * (≤30 per query). Used to show a curated Reel's thumbnail, caption and real counts.
+ */
+export async function findPublishedByPermalinks(links: string[]): Promise<GalleryImage[]> {
+  const out: GalleryImage[] = [];
+  for (let i = 0; i < links.length && i < 90; i += 30) {
+    const snap = await getDocs(query(collection(lite(), 'galleryMedia'), ...published(), where('permalink', 'in', links.slice(i, i + 30)), limit(30)));
+    out.push(...showable(snap.docs.map((d) => toGalleryItem(d.id, d.data() as DocumentData as MediaDoc))));
+  }
+  return out;
+}
+
+/**
  * Public list of published manual Instagram videos (Reels and video posts).
  * Public visitors can read status == 'PUBLISHED' only.
  */

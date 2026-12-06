@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { GalleryImage } from '../types/content.ts';
 import Img from './ui/Img.tsx';
 import Icon from './ui/Icon.tsx';
+import { compactCount } from '../lib/reelPreview.ts';
 
 /** The page of one imported video: /gallery/reel/ig_<id>. */
 export const reelPath = (item: GalleryImage): string => `/gallery/reel/${encodeURIComponent(item.id || '')}`;
@@ -63,6 +64,7 @@ export default function ReelCard({ item, index, onOpen, preview }: ReelCardProps
       <div className="reel-meta">
         <span className="reel-cat">
           {item.cat}
+          {typeof item.viewCount === 'number' && <span className="reel-likes"><Icon name="play" size={11} /> {compactCount(item.viewCount)}<span className="visually-hidden"> views on Instagram</span></span>}
           {typeof item.likeCount === 'number' && <span className="reel-likes"><Icon name="heart" size={12} /> {item.likeCount.toLocaleString('en-IN')}<span className="visually-hidden"> likes on Instagram</span></span>}
         </span>
         <h3 className="reel-title">

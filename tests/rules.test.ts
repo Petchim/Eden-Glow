@@ -199,3 +199,35 @@ describe('WhatsApp templates and activity log (admin only)', () => {
     await assertFails(getDocs(collection(stranger(), 'notificationLog')));
   });
 });
+
+describe('Eden Glow Rewards data: the owner reads it, nobody else does', () => {
+  const LOYALTY = ['loyaltySettings', 'loyaltyCustomers', 'loyaltyTransactions', 'loyaltyLots', 'loyaltyRewards', 'loyaltyRedemptions', 'loyaltyReferrals', 'loyaltyOutbox', 'loyaltyAudit'];
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'loyaltyBots', 'loyalty-bot-uid'), { note: 'bot' });
+      for (const name of LOYALTY) await setDoc(doc(db, name, name === 'loyaltySettings' ? 'program' : 'x1'), { customerId: 'c1', balance: 10 });
+    });
+  });
+  it('the owner (admins/{uid}) can read every rewards collection', async () => {
+    for (const name of LOYALTY) {
+      await assertSucceeds(getDoc(doc(owner(), name, name === 'loyaltySettings' ? 'program' : 'x1')));
+      await assertSucceeds(getDocs(collection(owner(), name)));
+    }
+  });
+  it('visitors, other signed-in users (e.g. customers) cannot read any rewards data', async () => {
+    for (const db of [visitor(), stranger()]) {
+      for (const name of LOYALTY) {
+        await assertFails(getDoc(doc(db, name, name === 'loyaltySettings' ? 'program' : 'x1')));
+        await assertFails(getDocs(collection(db, name)));
+      }
+      await assertFails(getDoc(doc(db, 'loyaltyBots', 'loyalty-bot-uid')));
+    }
+  });
+  it('even the owner cannot change balances from the browser (only the Worker\'s Loyalty Bot writes)', async () => {
+    await assertFails(updateDoc(doc(owner(), 'loyaltyCustomers', 'x1'), { balance: 9999 }));
+    await assertFails(setDoc(doc(owner(), 'loyaltyTransactions', 'fake'), { customerId: 'c1', type: 'EARN', amount: 500 }));
+    await assertFails(setDoc(doc(owner(), 'loyaltySettings', 'program'), { serviceCoins: {} }));
+    await assertFails(setDoc(doc(stranger(), 'loyaltyBots', 'someone-else'), { note: 'me too' }));
+  });
+});

@@ -59,6 +59,10 @@ export interface GalleryImage {
   fullCaption?: string;
   /** Instagram's like count, only when Instagram provided one (never estimated). */
   likeCount?: number;
+  /** Instagram's comment count, only when Instagram provided one. */
+  commentsCount?: number;
+  /** Reel views from Instagram insights, only when Instagram provided them. */
+  viewCount?: number;
 }
 
 export interface NavLink {

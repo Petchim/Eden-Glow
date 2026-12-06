@@ -95,7 +95,7 @@ and you simply connect Instagram again.
    For Cloudflare Pages: project → Settings → **Environment variables** → add the same
    `VITE_FIREBASE_*`, `VITE_INSTAGRAM_API_URL` and `VITE_ADMIN_DEMO=false` → redeploy
    (build command `npm run build`, output folder `dist`).
-2. Sign in to the admin → **Instagram Gallery**. It shows **Not connected**.
+2. Sign in to the admin → **Gallery** → **Instagram Reels**. The Instagram box says it is not connected.
 3. **Connect Instagram** → Instagram's own page → log in there and **Allow** (read-only access;
    the website never sees your password) → you return to the admin with
    *"Instagram is connected…"* and your **@username** and **Business** are shown.
@@ -120,6 +120,22 @@ and you simply connect Instagram again.
    shows the cover with **Watch on Instagram**.
 5. Optional checks: **Hide** it in the admin → it leaves the website within about a minute;
    `npx wrangler tail` shows each scheduled run.
+
+### Reel statistics (views, likes, comments)
+- **Likes and comments** come with the read-only scope `instagram_business_basic` (`like_count`,
+  `comments_count`). They are refreshed by every sync and by **Refresh stats** in Admin → Gallery →
+  Instagram Reels.
+- **Views** need the insights permission `instagram_business_manage_insights`
+  (`GET /<media-id>/insights?metric=views`). It is off by default. To switch it on:
+  1. In the Meta app, add the permission `instagram_business_manage_insights` (Development mode: works
+     for accounts with a role; Live mode: needs App Review).
+  2. In `wrangler.toml` `[vars]`, add `INSTAGRAM_INSIGHTS = "on"`, then `npx wrangler deploy`.
+  3. Admin → Gallery → Instagram Reels → **Reconnect Instagram** and allow the extra permission.
+- A number Instagram does not return is stored as empty and shown as **Not available**; nothing is
+  estimated. If Instagram refuses insights, views stay "Not available" and the gallery keeps syncing
+  (it is not treated as a broken connection).
+- Statistics appear for a Reel added by link (Gallery → Instagram Reels) once the sync has imported the
+  same Reel from the connected account; they are matched by the Reel's link.
 
 **Disconnect:** admin → **Disconnect** removes the token and takes imported posts off the website (they stay
 in the admin with your choices). To also remove the app's access on Instagram's side: Instagram → Settings →

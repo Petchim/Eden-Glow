@@ -347,7 +347,8 @@ service cloud.firestore {
       // Fields the Instagram sync owns (the owner's fields are never among them).
       function syncFields() {
         return ['source', 'igId', 'accountId', 'kind', 'productType', 'isReel', 'mediaUrl', 'thumbnailUrl', 'permalink',
-                'caption', 'takenAt', 'children', 'available', 'likeCount', 'syncedAt', 'unavailableSince', 'updatedAt'];
+                'caption', 'takenAt', 'children', 'available', 'likeCount', 'commentsCount', 'viewCount', 'metricsAt',
+                'syncedAt', 'unavailableSince', 'updatedAt'];
       }
       function httpsOrNull(v) {
         return v == null || (v is string && v.size() <= 2048 && v.matches('^https://.*'));
@@ -365,7 +366,10 @@ service cloud.firestore {
           && isStr(d.takenAt, 40)
           && d.children is list && d.children.size() <= 20
           && d.available is bool
-          && (!('likeCount' in d) || d.likeCount == null || (d.likeCount is int && d.likeCount >= 0));
+          && (!('likeCount' in d) || d.likeCount == null || (d.likeCount is int && d.likeCount >= 0))
+          && (!('commentsCount' in d) || d.commentsCount == null || (d.commentsCount is int && d.commentsCount >= 0))
+          && (!('viewCount' in d) || d.viewCount == null || (d.viewCount is int && d.viewCount >= 0))
+          && (!('metricsAt' in d) || d.metricsAt == null || (d.metricsAt is string && d.metricsAt.size() <= 40));
       }
       function validBotCreate(d) {
         return d.keys().hasOnly(syncFields().concat(['status', 'category', 'featured', 'altText', 'sortOrder', 'createdAt']))

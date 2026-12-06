@@ -130,7 +130,7 @@ function toApiError(e: unknown): ApiError {
     'auth/api-key-not-valid.-please-pass-a-valid-api-key.': [503, 'The Firebase API key is not valid. Check VITE_FIREBASE_API_KEY.'],
   };
   const hit = map[code];
-  if (hit) return new ApiError(hit[0], hit[1]);
+  if (hit) return new ApiError(hit[0], hit[1], undefined, code === 'permission-denied' ? 'rules-denied' : undefined);
   console.error('[admin] Firebase error', e);
   return new ApiError(500, 'Something went wrong. Please try again.');
 }
@@ -280,7 +280,7 @@ async function requireAdmin() {
   const user = await currentUser();
   if (!user) fail(401, 'Your session has expired. Please sign in again.');
   if (verifiedUid !== user.uid) {
-    if (!(await adminProfile(user))) fail(403, 'This account is not authorised to use the Eden Glow admin.');
+    if (!(await adminProfile(user))) throw new ApiError(403, 'This account is not authorised to use the Eden Glow admin.', undefined, 'not-owner');
     verifiedUid = user.uid;
   }
   await startSync();

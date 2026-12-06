@@ -74,6 +74,11 @@ describe('the Sync Bot, through the Worker’s REST code and the real rules', ()
     await ctx.repo.updateSynced([synced('1', { caption: 'New caption', mediaUrl: 'https://cdn.example/new.jpg', likeCount: 57 })], now);
     const p1 = (await raw.get('galleryMedia/ig_1', users.owner.token))!.data;
     expect(p1).toMatchObject({ caption: 'New caption', mediaUrl: 'https://cdn.example/new.jpg', likeCount: 57, featured: true, category: 'Nails', status: 'published' });
+    // engagement from Instagram (comments, Reel views) is stored the same way, owner fields untouched
+    expect(await ctx.repo.updateMetrics([{ m: synced('1', { caption: 'New caption', likeCount: 60, commentsCount: 4 }), viewCount: 1234 }], now)).toBe(1);
+    expect((await raw.get('galleryMedia/ig_1', users.owner.token))!.data).toMatchObject({ likeCount: 60, commentsCount: 4, viewCount: 1234, featured: true, category: 'Nails' });
+    // nobody types in statistics by hand: the owner can't set them either
+    await expect(owner.commit([{ path: 'galleryMedia/ig_1', data: { viewCount: 999999 }, mask: ['viewCount'], serverTime: ['updatedAt', 'ownerUpdatedAt'] }], users.owner.token)).rejects.toMatchObject({ status: 403 });
 
     await ctx.repo.writeStatus({ connected: true, username: 'edenglow', lastSyncStatus: 'success', lastError: null });
     await ctx.repo.writeRun({ id: 'run_abc123', trigger: 'manual', retryOf: null, status: 'success', startedAt: now.toISOString(), finishedAt: now.toISOString(), pages: 1, fetched: 2, created: 2, updated: 0, removed: 0, skipped: 0, complete: true, error: null });
@@ -103,6 +108,9 @@ describe('the Sync Bot, through the Worker’s REST code and the real rules', ()
     await denied({ path: 'galleryMedia/ig_1', data: { mediaUrl: 'javascript:alert(1)' }, mask: ['mediaUrl'], serverTime: ['updatedAt'] });
     await denied({ path: 'galleryMedia/ig_1', delete: true });
     await denied({ path: 'galleryMedia/ig_1', data: { likeCount: -1 }, mask: ['likeCount'], serverTime: ['updatedAt'] });
+    await denied({ path: 'galleryMedia/ig_1', data: { commentsCount: -2 }, mask: ['commentsCount'], serverTime: ['updatedAt'] });
+    await denied({ path: 'galleryMedia/ig_1', data: { viewCount: 1.5 }, mask: ['viewCount'], serverTime: ['updatedAt'] });
+    await denied({ path: 'galleryMedia/ig_1', data: { viewCount: 'lots' }, mask: ['viewCount'], serverTime: ['updatedAt'] });
     await denied({ path: 'galleryMedia/ig_9', data: { ...synced('9'), status: 'published', category: null, featured: true, altText: '', sortOrder: 1 }, mustNotExist: true, serverTime: ['updatedAt'] });
     await denied({ path: 'galleryMedia/ig_wrongid', data: { ...synced('8'), status: 'published', category: null, featured: false, altText: '', sortOrder: 1 }, mustNotExist: true, serverTime: ['updatedAt'] });
     await denied({ path: 'integrations/instagram', data: { autoPublish: false }, mask: ['autoPublish'], serverTime: ['updatedAt'] });

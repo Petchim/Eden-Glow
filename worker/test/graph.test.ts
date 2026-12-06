@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGraphClient, GraphError, MEDIA_FIELDS, type FetchLike } from '../src/instagram/graph.ts';
+import { createGraphClient, GraphError, INSIGHTS_SCOPE, MEDIA_FIELDS, type FetchLike } from '../src/instagram/graph.ts';
 
 /* The Instagram API client against a fake fetch: no network. */
 type Call = { url: string; init?: Parameters<FetchLike>[1] };
@@ -111,5 +111,31 @@ describe('single post (refresh links when the owner publishes a hidden post)', (
     expect(u.searchParams.get('fields')).toBe(MEDIA_FIELDS);
     await expect(c.mediaById('TOKEN', '../me')).rejects.toBeInstanceOf(GraphError);
     expect(f.calls).toHaveLength(1);
+  });
+});
+
+describe('Reel views (optional insights permission)', () => {
+  it('asks for the insights scope only when switched on', () => {
+    const off = new URL(client(fakeFetch([]).fetch).authorizeUrl('S')).searchParams.get('scope')!;
+    expect(off).not.toContain(INSIGHTS_SCOPE);
+    const on = new URL(createGraphClient({ appId: 'A', appSecret: 'S', redirectUri: 'https://e/cb', fetch: fakeFetch([]).fetch, insights: true }).authorizeUrl('S')).searchParams.get('scope')!;
+    expect(on).toContain(INSIGHTS_SCOPE);
+  });
+  it('reads views from the insights answer and never invents one', async () => {
+    const f = fakeFetch([
+      { body: { data: [{ name: 'views', values: [{ value: 1520 }] }] } },
+      { body: { data: [{ name: 'views', total_value: { value: 88 } }] } },
+      { body: { data: [] } },
+      { status: 403, body: { error: { message: 'no permission', code: 10 } } },
+    ]);
+    const c = client(f.fetch);
+    expect(await c.views('T', '178')).toBe(1520);
+    expect(new URL(f.calls[0].url).pathname).toMatch(/\/178\/insights$/);
+    expect(new URL(f.calls[0].url).searchParams.get('metric')).toBe('views');
+    expect(await c.views('T', '178')).toBe(88);
+    expect(await c.views('T', '178')).toBeNull();
+    const err = await c.views('T', '178').catch((e) => e);
+    expect(err).toBeInstanceOf(GraphError);
+    expect(err.isPermission).toBe(true);
   });
 });

@@ -38,11 +38,14 @@ export class ApiError extends Error {
   /** HTTP-style status: 401 signed out, 403 not allowed, 404, 409 conflict, 422 invalid input… */
   status: number;
   fields?: FieldErrors;
+  /** Where a 403 came from, when known: 'not-owner' (no admins/{uid}) or 'rules-denied' (Firestore rules refused a read/write). */
+  code?: string;
 
-  constructor(status: number, message: string, fields?: FieldErrors) {
+  constructor(status: number, message: string, fields?: FieldErrors, code?: string) {
     super(message);
     this.status = status;
     this.fields = fields;
+    this.code = code;
   }
 }
 export function fail(status: number, message: string, fields?: FieldErrors): never {

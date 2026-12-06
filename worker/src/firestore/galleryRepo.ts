@@ -56,6 +56,8 @@ export interface GalleryRepo {
   /** Write only the Instagram-owned fields of existing posts. */
   updateSynced(items: SyncedMediaFields[], now: Date): Promise<number>;
   markUnavailable(igIds: string[], now: Date): Promise<number>;
+  /** Fresh Instagram fields plus engagement (views only when fetched: undefined leaves the stored value). */
+  updateMetrics(rows: { m: SyncedMediaFields; viewCount?: number | null }[], now: Date): Promise<number>;
   /**
    * Posts the owner changed after `since` (their ownerUpdatedAt), oldest change first: the safety
    * net that keeps the public cache right even if a change notification from the admin was lost.
@@ -138,6 +140,18 @@ export function createRestRepo(fs: FirestoreRest, botToken: () => Promise<string
         // unavailableSince is in the mask but not in the data, so it is removed (the post is back)
         data: { ...m, syncedAt: now.toISOString() },
         mask: SYNC_MASK,
+        mustExist: true,
+        serverTime: ['updatedAt'],
+      }));
+      return (await commitWhere(ops, (exists) => exists, await botToken())).length;
+    },
+
+    async updateMetrics(rows, now) {
+      if (!rows.length) return 0;
+      const ops: WriteOp[] = rows.map(({ m, viewCount }) => ({
+        path: path(m.igId),
+        data: { ...m, syncedAt: now.toISOString(), metricsAt: now.toISOString(), ...(viewCount !== undefined ? { viewCount } : {}) },
+        mask: [...SYNC_MASK, 'metricsAt', ...(viewCount !== undefined ? ['viewCount'] : [])],
         mustExist: true,
         serverTime: ['updatedAt'],
       }));

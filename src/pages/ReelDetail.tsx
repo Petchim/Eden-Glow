@@ -7,7 +7,8 @@ import { firebaseConfigured } from '../lib/firebaseConfig.ts';
 import { cacheConfigured } from '../lib/galleryCache.ts';
 import { usePageMeta } from '../hooks/usePageMeta.ts';
 import CtaBand from '../components/CtaBand.tsx';
-import ReelCard, { fmtLikes, fmtPostDate, useHoverPreview } from '../components/ReelCard.tsx';
+import ReelCard, { fmtPostDate, useHoverPreview } from '../components/ReelCard.tsx';
+import { metricText, reelMetrics } from '../lib/reelPreview.ts';
 import Img from '../components/ui/Img.tsx';
 import Icon from '../components/ui/Icon.tsx';
 import Reveal from '../components/ui/Reveal.tsx';
@@ -152,10 +153,15 @@ export default function ReelDetail() {
                 <li><Icon name="instagram" size={13} /> Instagram {item.isReel ? 'Reel' : 'video'}</li>
                 <li>9:16 vertical</li>
                 <li>{item.cat}</li>
-                {typeof item.likeCount === 'number' && (
-                  <li><Icon name="heart" size={13} /> {fmtLikes(item.likeCount)} on Instagram</li>
-                )}
               </ul>
+              <dl className="rdetail-stats" aria-label="On Instagram">
+                {reelMetrics(item).map((m) => (
+                  <div key={m.key} className={m.value === null ? 'is-na' : ''}>
+                    <dt>{m.label}</dt>
+                    <dd>{metricText(m.value)}</dd>
+                  </div>
+                ))}
+              </dl>
 
               <p className="rdetail-label"><span>01</span> The look</p>
               {item.fullCaption ? <p className="rdetail-caption">{item.fullCaption}</p> : <p className="rdetail-caption">{item.caption}</p>}

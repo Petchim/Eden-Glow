@@ -36,6 +36,7 @@ import {
 import { firebase } from '../../lib/firebase.ts';
 import { instagramApiUrl } from '../../lib/firebaseConfig.ts';
 import { ApiError, fail } from './engine.ts';
+import { permalinkVariants, shortcodeOf } from '../../lib/reelPreview.ts';
 import {
   MEDIA_CATEGORIES,
   type GalleryAdminApi,
@@ -44,6 +45,7 @@ import {
   type GalleryMediaPatch,
   type GalleryMediaRow,
   type InstagramStatus,
+  type MetricsRefresh,
   type MediaStatus,
   type SyncRunRow,
 } from './galleryTypes.ts';
@@ -84,6 +86,8 @@ function notifyWorker(ids: string[], refreshLinks = false): void {
 
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+/** Only a real, non-negative count from Instagram; anything else is "not available". */
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
 
 function toRow(id: string, d: DocumentData): GalleryMediaRow {
   return {
@@ -101,7 +105,10 @@ function toRow(id: string, d: DocumentData): GalleryMediaRow {
     takenAt: str(d.takenAt),
     available: d.available === true,
     syncedAt: strOrNull(d.syncedAt),
-    likeCount: typeof d.likeCount === 'number' ? d.likeCount : null,
+    likeCount: count(d.likeCount),
+    commentsCount: count(d.commentsCount),
+    viewCount: count(d.viewCount),
+    metricsAt: strOrNull(d.metricsAt),
     status: d.status === 'published' ? 'published' : 'hidden',
     category: MEDIA_CATEGORIES.includes(d.category) ? d.category : null,
     featured: d.featured === true,
@@ -225,5 +232,27 @@ export function createGalleryFirestoreApi(guard: Guard): GalleryAdminApi {
       await callWorker('/instagram/disconnect');
     }),
     syncNow: guard((retryOf?: string) => callWorker<SyncRunRow>('/instagram/sync', retryOf ? { retryOf } : {})),
+
+    // permalink "in" queries: 3 spellings per shortcode, 30 values per query
+    byShortcodes: guard(async (codes: string[]) => {
+      const clean = [...new Set(codes.filter((c) => /^[A-Za-z0-9_-]{3,64}$/.test(c)))].slice(0, 60);
+      const out: Record<string, GalleryMediaRow> = {};
+      for (let i = 0; i < clean.length; i += 10) {
+        const links = clean.slice(i, i + 10).flatMap(permalinkVariants);
+        const snap = await getDocs(query(media(), where('permalink', 'in', links)));
+        for (const d of snap.docs) {
+          const row = toRow(d.id, d.data());
+          const code = shortcodeOf(row.permalink);
+          if (code && !out[code]) out[code] = row;
+        }
+      }
+      return out;
+    }),
+    refreshMetrics: guard(async (ids: string[]) => {
+      const clean = ids.filter((id) => /^ig_[A-Za-z0-9_]{1,64}$/.test(id)).slice(0, 8);
+      if (!clean.length) fail(400, 'None of these Reels has been synced from Instagram yet, so there are no statistics to refresh.');
+      return callWorker<MetricsRefresh>('/instagram/metrics', { ids: clean });
+    }),
+    workerConfigured: () => !!instagramApiUrl,
   };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { harness, post, publicCache } from './helpers.ts';
-import { cronTick, disconnect, manualSync, REFRESH_PAGE_SIZE, revalidate, runIncremental, runRefreshStep, TOKEN_REFRESH_AFTER_MS, type SyncContext } from '../src/sync/engine.ts';
+import { cronTick, disconnect, manualSync, METRICS_MAX, refreshMetrics, REFRESH_PAGE_SIZE, revalidate, runIncremental, runRefreshStep, TOKEN_REFRESH_AFTER_MS, type SyncContext } from '../src/sync/engine.ts';
 import { K, loadConnection, loadManifest, saveConnection, type Connection } from '../src/store/kv.ts';
 import { PAGE_MAX } from '../src/cache/galleryCache.ts';
 import { GraphError } from '../src/instagram/graph.ts';
@@ -296,6 +296,55 @@ describe('like counts (only what Instagram returns)', () => {
   it('shows no count when Instagram does not return one', async () => {
     const h = await imported(3);
     expect(h.pub().items[0].likeCount).toBeNull();
+  });
+});
+
+describe('likes, comments and Reel views (refresh stats)', () => {
+  const reel = { media_type: 'VIDEO', media_product_type: 'REELS', media_url: undefined, thumbnail_url: 'https://cdn.example/t.jpg?sig=1' } as Partial<RawMedia>;
+  it('stores real comments and likes from Instagram and views from insights for Reels', async () => {
+    const h = await connected([post('r1', { ...reel, like_count: 12, comments_count: 3 }, T0 - 3600e3), post('i1', { like_count: 5 }, T0 - 7200e3)]);
+    await runIncremental(h.c(), conn());
+    expect(h.fs.doc('r1')!.commentsCount).toBe(3);
+    expect(h.fs.doc('i1')!.commentsCount).toBeNull(); // not returned → null, never 0
+    h.ig.state.views.set('r1', 4321);
+    h.ig.state.posts[0] = { ...h.ig.state.posts[0], like_count: 20, comments_count: 4 };
+    const r = await refreshMetrics(h.c(), conn(), ['ig_r1', 'ig_i1', 'ig_missing'], { insights: true });
+    expect(r.viewsStatus).toBe('ok');
+    expect(r.results).toEqual([
+      { id: 'ig_r1', found: true, likeCount: 20, commentsCount: 4, viewCount: 4321 },
+      { id: 'ig_i1', found: true, likeCount: 5, commentsCount: null, viewCount: null },
+      { id: 'ig_missing', found: false, likeCount: null, commentsCount: null, viewCount: null },
+    ]);
+    expect(h.ig.state.calls.insights).toBe(1); // views are asked only for Reels
+    expect(h.fs.doc('r1')).toMatchObject({ likeCount: 20, commentsCount: 4, viewCount: 4321 });
+    expect(typeof h.fs.doc('r1')!.metricsAt).toBe('string');
+    const pub = h.pub().items.find((p) => p.id === 'ig_r1')!;
+    expect(pub).toMatchObject({ likeCount: 20, commentsCount: 4, viewCount: 4321 });
+  });
+  it('without the insights permission views stay "not available" and the connection stays healthy', async () => {
+    const h = await connected([post('r1', { ...reel, like_count: 7 }, T0 - 3600e3), post('r2', { ...reel }, T0 - 7200e3)]);
+    await runIncremental(h.c(), conn());
+    h.ig.state.insightsDenied = true;
+    const r = await refreshMetrics(h.c(), conn(), ['ig_r1', 'ig_r2'], { insights: true });
+    expect(r.viewsStatus).toBe('not-permitted');
+    expect(r.results.map((x) => x.viewCount)).toEqual([null, null]);
+    expect(r.results[0].likeCount).toBe(7);
+    expect(h.ig.state.calls.insights).toBe(1); // stops asking after the first refusal
+  });
+  it('does not ask for views at all when insights are switched off', async () => {
+    const h = await connected([post('r1', { ...reel }, T0 - 3600e3)]);
+    await runIncremental(h.c(), conn());
+    const r = await refreshMetrics(h.c(), conn(), ['ig_r1'], { insights: false });
+    expect(r.viewsStatus).toBe('not-enabled');
+    expect(h.ig.state.calls.insights).toBe(0);
+    expect(r.results[0].viewCount).toBeNull();
+  });
+  it('limits one request to a few posts and needs a connection', async () => {
+    const h = await connected(posts(12));
+    await runIncremental(h.c(), conn());
+    const r = await refreshMetrics(h.c(), conn(), Array.from({ length: 12 }, (_, i) => `ig_p${i}`), { insights: false });
+    expect(r.results).toHaveLength(METRICS_MAX);
+    await expect(refreshMetrics(h.c(), null, ['ig_p0'], { insights: false })).rejects.toMatchObject({ code: 'not-connected' });
   });
 });
 

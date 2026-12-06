@@ -45,6 +45,10 @@ export interface CachedPost {
   sortOrder: number;
   /** Instagram like count, when Instagram provides one. */
   likeCount: number | null;
+  /** Instagram comment count, when Instagram provides one. */
+  commentsCount: number | null;
+  /** Reel views from Instagram Insights, when available (needs the insights permission). */
+  viewCount: number | null;
 }
 export interface GalleryFront {
   v: 2;
@@ -98,6 +102,8 @@ export function toCachedPost(id: string, d: Record<string, unknown>): CachedPost
     altText: str(d.altText),
     sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : 0,
     likeCount: typeof d.likeCount === 'number' ? d.likeCount : null,
+    commentsCount: typeof d.commentsCount === 'number' ? d.commentsCount : null,
+    viewCount: typeof d.viewCount === 'number' ? d.viewCount : null,
   };
 }
 
@@ -106,6 +112,11 @@ export function likesChanged(oldCount: number | null, newCount: number | null): 
   if (newCount === null) return oldCount !== null;
   if (oldCount === null) return true;
   return Math.abs(newCount - oldCount) >= Math.max(5, Math.ceil(oldCount * 0.1));
+}
+
+/** Likes or comments moved enough to rewrite the public cache. */
+export function metricsChanged(old: Pick<CachedPost, 'likeCount' | 'commentsCount'>, next: { likeCount: number | null; commentsCount: number | null }): boolean {
+  return likesChanged(old.likeCount, next.likeCount) || likesChanged(old.commentsCount ?? null, next.commentsCount);
 }
 
 /**

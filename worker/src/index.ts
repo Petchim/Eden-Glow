@@ -9,6 +9,7 @@
      POST /instagram/disconnect
      POST /instagram/sync            { retryOf?, full? }  "Sync now" / "Retry"
      POST /gallery/revalidate        { ids (≤5), refreshLinks? } after admin changes
+     POST /instagram/metrics         { ids (≤8) } fresh likes, comments and Reel views
    Eden Glow Rewards (separate module, own config LOYALTY_*; it never uses
    the Instagram settings): POST /loyalty/* (owner only), the customer's
    private invoice link POST /bill/view (site origins only) and the
@@ -32,7 +33,7 @@ import { importKey } from './instagram/tokenCrypto.js';
 import { allowedOrigin, isStateShaped, newState, parseOrigins, returnUrl, STATE_TTL_MS, type ConnectResult } from './instagram/oauth.js';
 import { FRONT_KEY, isPageId, pageKey } from './cache/galleryCache.js';
 import { K, loadConnection, loadManifest, putState, saveConnection, takeState, type Connection } from './store/kv.js';
-import { classify, cronTick, disconnect, manualSync, revalidate, REVALIDATE_MAX, runRefreshStep, SyncError, type SyncContext } from './sync/engine.js';
+import { classify, cronTick, disconnect, manualSync, METRICS_MAX, refreshMetrics, revalidate, REVALIDATE_MAX, runRefreshStep, SyncError, type SyncContext } from './sync/engine.js';
 
 interface ExecutionCtx {
   waitUntil(p: Promise<unknown>): void;
@@ -46,10 +47,13 @@ export async function makeContext(env: Env, budget: Budget) {
   const fs = createFirestoreRest({ projectId: env.FIREBASE_PROJECT_ID, emulatorHost: emulatorHosts(env).firestore, fetch: budget.fetch });
   let bot: Promise<BotSession> | null = null;
   const repo = createRestRepo(fs, () => (bot ??= botSession(env, key, budget.fetch)).then((b) => b.token));
-  const graph = createGraphClient({ appId: env.INSTAGRAM_APP_ID || '', appSecret: env.INSTAGRAM_APP_SECRET || '', redirectUri: env.INSTAGRAM_REDIRECT_URI || '', fetch: budget.fetch });
+  const graph = createGraphClient({ appId: env.INSTAGRAM_APP_ID || '', appSecret: env.INSTAGRAM_APP_SECRET || '', redirectUri: env.INSTAGRAM_REDIRECT_URI || '', fetch: budget.fetch, insights: insightsOn(env) });
   const ctx: SyncContext = { kv: env.IG_KV, repo, graph, budget, key };
   return { ctx, fs, key };
 }
+
+/** Reel views need the optional insights permission (wrangler var INSTAGRAM_INSIGHTS = "on"). */
+const insightsOn = (env: Env) => env.INSTAGRAM_INSIGHTS === 'on';
 
 const syncStatus = (e: SyncError) => ({ 'not-connected': 409, 'needs-reconnect': 409, 'too-soon': 429, 'rate-limited': 429, 'instagram-error': 502, firestore: 502, 'bot-sign-in': 502, internal: 500 })[e.code];
 
@@ -157,6 +161,17 @@ async function ownerRoute(request: Request, env: Env, path: string, cors: Record
     if (!ids.length) throw new HttpError(400, 'invalid-argument', 'No posts to update.');
     return json(await revalidate(ctx, conn, ids, body.refreshLinks === true), 200, cors);
   }
+  if (path === '/instagram/metrics') {
+    const body = await readJson<{ ids?: unknown }>(request);
+    const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === 'string' && /^ig_[A-Za-z0-9_]{1,64}$/.test(x)).slice(0, METRICS_MAX) : [];
+    if (!ids.length) throw new HttpError(400, 'invalid-argument', 'No posts to refresh.');
+    try {
+      return json(await refreshMetrics(ctx, conn, ids, { insights: insightsOn(env) }), 200, cors);
+    } catch (e) {
+      const err = classify(e);
+      throw new HttpError(syncStatus(err), err.code, err.message);
+    }
+  }
   if (path === '/api/media/upload') {
     if (!env.MEDIA_BUCKET) throw new HttpError(503, 'not-configured', 'Cloudflare R2 MEDIA_BUCKET binding is not configured.');
     const storageKey = request.headers.get('X-Storage-Key') || '';
@@ -182,7 +197,7 @@ async function ownerRoute(request: Request, env: Env, path: string, cors: Record
   throw new HttpError(404, 'not-found', 'Not found.');
 }
 
-const OWNER_PATHS = ['/instagram/connect', '/instagram/disconnect', '/instagram/sync', '/gallery/revalidate', '/api/media/upload', '/api/media/delete'];
+const OWNER_PATHS = ['/instagram/connect', '/instagram/disconnect', '/instagram/sync', '/instagram/metrics', '/gallery/revalidate', '/api/media/upload', '/api/media/delete'];
 
 export async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);

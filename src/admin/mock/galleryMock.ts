@@ -39,6 +39,9 @@ function demoPosts(now: number): GalleryMediaRow[] {
       available: true,
       syncedAt: new Date(now).toISOString(),
       likeCount: null,
+      commentsCount: null,
+      viewCount: null,
+      metricsAt: null,
       status: i < 3 ? 'published' : 'hidden',
       category: i < 3 && (MEDIA_CATEGORIES as readonly string[]).includes(g.cat) ? (g.cat as MediaCategory) : null,
       featured: i === 0,
@@ -135,5 +138,15 @@ export function createGalleryMock(requireAuth: () => void): GalleryAdminApi {
       if (!status.connected) throw new ApiError(409, 'Instagram is not connected yet.');
       return wait(sync(retryOf ? 'retry' : 'manual', retryOf ?? null), 900);
     },
+    // demo mode never shows statistics: there is no Instagram behind it
+    async byShortcodes() {
+      requireAuth();
+      return wait({});
+    },
+    async refreshMetrics() {
+      requireAuth();
+      throw new ApiError(503, 'Instagram statistics are not available in demo mode.');
+    },
+    workerConfigured: () => false,
   };
 }

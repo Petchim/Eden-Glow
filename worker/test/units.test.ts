@@ -116,7 +116,7 @@ describe('oauth helpers', () => {
 describe('public cache', () => {
   const p = (i: number, over: Partial<CachedPost> = {}): CachedPost => ({
     id: `ig_${i}`, kind: 'image', isReel: false, mediaUrl: null, thumbnailUrl: null, permalink: 'https://www.instagram.com/p/x/', caption: '', takenAt: '',
-    children: [], category: null, featured: false, altText: '', sortOrder: 10000 - i, likeCount: null, ...over,
+    children: [], category: null, featured: false, altText: '', sortOrder: 10000 - i, likeCount: null, commentsCount: null, viewCount: null, ...over,
   });
   it('contains only published, available posts and no private fields', () => {
     const doc = { status: 'published', available: true, kind: 'image', accountId: 'SECRET_ACCOUNT', igId: '1', permalink: 'https://www.instagram.com/p/1/', sortOrder: 1 };
