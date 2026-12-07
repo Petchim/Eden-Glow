@@ -9,6 +9,8 @@ export default function BookAppointment() {
   const [params] = useSearchParams();
   const service = params.get('service') || '';
   const treatment = params.get('treatment') || '';
+  // A treatment chosen in the home page menu (a published service id); re-read from Firestore by the form.
+  const item = params.get('item') || '';
 
   return (
     <section className="section booking bpage" aria-labelledby="page-title">
@@ -33,7 +35,7 @@ export default function BookAppointment() {
           <b>Please note:</b> sending this form does not book or save an appointment. Your preferred slot is confirmed only when the studio replies.
         </p>
         {/* key: re-initialise if the user follows a different "Book" link while on this page */}
-        <BookingForm key={`${service}|${treatment}`} initialService={service} initialTreatment={treatment} />
+        <BookingForm key={`${service}|${treatment}|${item}`} initialService={service} initialTreatment={treatment} initialItem={item} />
       </div>
     </section>
   );
