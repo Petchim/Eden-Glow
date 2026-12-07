@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { withReadChecks } from '../src/loyalty/ledger.ts';
+import { createFirestoreRest } from '../src/firestore/rest.ts';
 import * as M from '../src/loyalty/model.ts';
 import { maskPhone, newShareToken, isShareToken } from '../src/loyalty/invoiceShare.ts';
 
@@ -153,5 +155,42 @@ describe('private invoice link tokens', () => {
   it('the mobile number is masked', () => {
     expect(maskPhone('+91 90000 00001')).toBe('•••••• 0001');
     expect(maskPhone('12')).toBe('');
+  });
+});
+
+describe('transactions without documents:beginTransaction (production refuses it for the Loyalty Bot)', () => {
+  it('every document read must be unchanged at commit: preconditions on writes, verify-only checks for the rest', () => {
+    const seen = new Map<string, string | null>([
+      ['loyaltyCustomers/c1', '2026-12-06T10:00:00.000001Z'],
+      ['loyaltyTransactions/earn_i1', null],
+      ['loyaltySettings/program', '2026-12-01T00:00:00Z'],
+      ['loyaltyReferrals/c1', null],
+    ]);
+    const out = withReadChecks(
+      [
+        { path: 'loyaltyCustomers/c1', data: { balance: 5 } },
+        { path: 'loyaltyTransactions/earn_i1', data: { amount: 5 }, mustNotExist: true },
+        { path: 'loyaltyLots/lot_earn_i1', data: { earned: 5 }, mustNotExist: true },
+      ],
+      seen,
+    );
+    expect(out).toEqual([
+      { path: 'loyaltyCustomers/c1', data: { balance: 5 }, mustNotExist: false, mustExist: false, updateTime: '2026-12-06T10:00:00.000001Z' },
+      { path: 'loyaltyTransactions/earn_i1', data: { amount: 5 }, mustNotExist: true },
+      { path: 'loyaltyLots/lot_earn_i1', data: { earned: 5 }, mustNotExist: true },
+      { path: 'loyaltySettings/program', verify: true, updateTime: '2026-12-01T00:00:00Z' },
+      { path: 'loyaltyReferrals/c1', verify: true, mustNotExist: true },
+    ]);
+  });
+  it('the REST commit sends verify-only checks and update-time preconditions the way Firestore expects', async () => {
+    let body: any = null;
+    const fs = createFirestoreRest({ projectId: 'p', fetch: async (_u: string, init?: RequestInit) => ((body = JSON.parse(String(init?.body))), new Response('{}')) });
+    await fs.commit([{ path: 'a/1', data: { x: 1 }, updateTime: 'T1' }, { path: 'b/2', verify: true, mustNotExist: true }, { path: 'c/3', verify: true, updateTime: 'T3' }], 'tok');
+    const root = 'projects/p/databases/(default)/documents';
+    expect(body.transaction).toBeUndefined();
+    expect(body.writes[0].currentDocument).toEqual({ updateTime: 'T1' });
+    expect(body.writes[1]).toEqual({ verify: `${root}/b/2`, currentDocument: { exists: false } });
+    expect(body.writes[2]).toEqual({ verify: `${root}/c/3`, currentDocument: { updateTime: 'T3' } });
+    await expect(fs.commit([{ path: 'd/4', verify: true }], 'tok')).rejects.toThrow();
   });
 });

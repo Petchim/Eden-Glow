@@ -57,6 +57,8 @@ export const fromFields = (f: Record<string, FsValue>): Record<string, unknown> 
 export interface Doc {
   id: string;
   data: Record<string, unknown>;
+  /** Firestore's last-update time (used as an "unchanged since read" precondition). */
+  updateTime?: string;
 }
 
 export interface WriteOp {
@@ -70,6 +72,11 @@ export interface WriteOp {
   /** Fields set to the server's request time (rules can check `== request.time`). */
   serverTime?: string[];
   delete?: boolean;
+  /** Precondition: the document still has this update time (it was not changed since it was read). */
+  updateTime?: string;
+  /** Writes nothing: only checks the precondition (mustNotExist / mustExist / updateTime), like the
+      Firebase SDKs' transactions do for documents that were read but not written. */
+  verify?: boolean;
 }
 
 export class FirestoreError extends Error {
@@ -160,8 +167,8 @@ export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projec
       const res = await fetch(`${base}/${path}`, { headers: headers(token) });
       if (res.status === 404) return null;
       if (!res.ok) return fail(res);
-      const d = (await res.json()) as { name: string; fields?: Record<string, FsValue> };
-      return { id: idOf(d.name), data: fromFields(d.fields || {}) };
+      const d = (await res.json()) as { name: string; fields?: Record<string, FsValue>; updateTime?: string };
+      return { id: idOf(d.name), data: fromFields(d.fields || {}), updateTime: d.updateTime };
     },
 
     async query(q, token, transaction) {
@@ -179,8 +186,8 @@ export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projec
       if (q.limit) structuredQuery.limit = q.limit;
       const res = await fetch(`${base}:runQuery`, { method: 'POST', headers: headers(token), body: JSON.stringify({ structuredQuery, ...(transaction ? { transaction } : {}) }) });
       if (!res.ok) return fail(res);
-      const rows = (await res.json()) as { document?: { name: string; fields?: Record<string, FsValue> } }[];
-      return rows.filter((r) => r.document).map((r) => ({ id: idOf(r.document!.name), data: fromFields(r.document!.fields || {}) }));
+      const rows = (await res.json()) as { document?: { name: string; fields?: Record<string, FsValue>; updateTime?: string } }[];
+      return rows.filter((r) => r.document).map((r) => ({ id: idOf(r.document!.name), data: fromFields(r.document!.fields || {}), updateTime: r.document!.updateTime }));
     },
 
     async batchGet(paths, token, transaction) {
@@ -192,9 +199,9 @@ export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projec
         body: JSON.stringify({ documents: paths.map((p) => `${root}/${p}`), ...(transaction ? { transaction } : {}) }),
       });
       if (!res.ok) return fail(res);
-      const rows = (await res.json()) as { found?: { name: string; fields?: Record<string, FsValue> }; missing?: string }[];
+      const rows = (await res.json()) as { found?: { name: string; fields?: Record<string, FsValue>; updateTime?: string }; missing?: string }[];
       for (const r of rows) {
-        if (r.found) out.set(r.found.name.slice(root.length + 1), { id: idOf(r.found.name), data: fromFields(r.found.fields || {}) });
+        if (r.found) out.set(r.found.name.slice(root.length + 1), { id: idOf(r.found.name), data: fromFields(r.found.fields || {}), updateTime: r.found.updateTime });
         else if (r.missing) out.set(r.missing.slice(root.length + 1), null);
       }
       return out;
@@ -202,14 +209,21 @@ export function createFirestoreRest({ projectId, emulatorHost, fetch }: { projec
 
     async commit(ops, token, transaction) {
       if (!ops.length && !transaction) return;
-      if (ops.length > COMMIT_MAX) throw new Error(`commit() takes at most ${COMMIT_MAX} writes`);
+      // verify-only checks don't count towards our write limit (Firestore allows 500 in total)
+      if (ops.filter((o) => !o.verify).length > COMMIT_MAX || ops.length > 500) throw new Error(`commit() takes at most ${COMMIT_MAX} writes`);
+      const precondition = (op: WriteOp) =>
+        op.updateTime ? { updateTime: op.updateTime } : op.mustNotExist ? { exists: false } : op.mustExist ? { exists: true } : undefined;
       const writes = ops.map((op) => {
         const name = `${root}/${op.path}`;
-        if (op.delete) return { delete: name };
+        const currentDocument = precondition(op);
+        if (op.verify) {
+          if (!currentDocument) throw new Error('A verify needs a precondition');
+          return { verify: name, currentDocument };
+        }
+        if (op.delete) return { delete: name, ...(currentDocument ? { currentDocument } : {}) };
         const w: Record<string, unknown> = { update: { name, fields: toFields(op.data || {}) } };
         if (op.mask) w.updateMask = { fieldPaths: op.mask };
-        if (op.mustNotExist) w.currentDocument = { exists: false };
-        else if (op.mustExist) w.currentDocument = { exists: true };
+        if (currentDocument) w.currentDocument = currentDocument;
         if (op.serverTime?.length) w.updateTransforms = op.serverTime.map((fieldPath) => ({ fieldPath, setToServerValue: 'REQUEST_TIME' }));
         return w;
       });

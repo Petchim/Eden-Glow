@@ -142,34 +142,76 @@ interface TxReader {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Read → decide → commit atomically; retried when a concurrent transaction wins. */
+/**
+ * Read → decide → commit atomically, the way the Firebase SDKs run transactions for signed-in users
+ * (production Firestore refuses documents:beginTransaction for them: PERMISSION_DENIED).
+ * Every document read is remembered with its update time; the commit then requires each one to be
+ * unchanged (written documents carry the precondition, the others get a verify-only check), so a
+ * concurrent change makes the whole commit fail and the step is re-run on fresh data.
+ * Queries are not re-checked: every balance/lot change also rewrites loyaltyCustomers/{id}, which
+ * is always read first, so a concurrent change to the same account still conflicts.
+ */
 export async function runTx<T>(d: LoyaltyDeps, fn: (r: TxReader) => Promise<{ writes: WriteOp[]; result: T }>): Promise<T> {
   const token = await d.bot();
+  let deniedRetried = false;
   for (let attempt = 0; ; attempt += 1) {
-    const tx = await d.fs.beginTransaction(token);
-    let committed = false;
+    let committing = false;
+    const seen = new Map<string, string | null>(); // path → update time ('' if unknown), null = did not exist
+    const note = (p: string, doc: Doc | null | undefined) => {
+      if (!seen.has(p)) seen.set(p, doc ? doc.updateTime || '' : null);
+    };
     try {
       const reader: TxReader = {
-        get: (p) => d.fs.get(p, token, tx),
-        getAll: (ps) => d.fs.batchGet([...new Set(ps)], token, tx),
-        query: (q) => d.fs.query(q, token, tx),
+        get: async (p) => {
+          const doc = (await d.fs.batchGet([p], token)).get(p) ?? null;
+          note(p, doc);
+          return doc;
+        },
+        getAll: async (ps) => {
+          const unique = [...new Set(ps)];
+          const got = await d.fs.batchGet(unique, token);
+          for (const p of unique) note(p, got.get(p));
+          return got;
+        },
+        query: (q) => d.fs.query(q, token),
       };
       const { writes, result } = await fn(reader);
       if (writes.length > 100) fail(409, 'too-large', 'This change is too large to save at once. Please try a smaller change.');
-      await d.fs.commit(writes, token, tx);
-      committed = true;
+      committing = true;
+      if (writes.length) await d.fs.commit(withReadChecks(writes, seen), token);
       return result;
     } catch (e) {
-      if (!committed) await d.fs.rollback(tx, token);
-      const aborted = e instanceof FirestoreError && (e.reason === 'ABORTED' || (e.status === 409 && !e.isPrecondition));
+      // a precondition failed = something read here changed meanwhile (or was just created): re-run on fresh data
+      const aborted = e instanceof FirestoreError && (e.reason === 'ABORTED' || e.isPrecondition || e.status === 409);
       if (aborted && attempt < 5) {
         await sleep(40 + Math.floor(Math.random() * 120) * (attempt + 1));
         continue;
       }
       if (aborted) fail(409, 'busy', 'The rewards account is busy. Please try again.');
+      // Rules are checked before preconditions: a "create" of an immutable ledger entry that a simultaneous
+      // request has just created is refused as an update. Re-read once; a genuine refusal repeats and is reported.
+      if (committing && e instanceof FirestoreError && e.isDenied && !deniedRetried) {
+        deniedRetried = true;
+        await sleep(40 + Math.floor(Math.random() * 120));
+        continue;
+      }
       throw e;
     }
   }
+}
+
+/** Adds "unchanged since read" preconditions: on the writes themselves, and verify-only checks for the rest. */
+export function withReadChecks(writes: WriteOp[], seen: Map<string, string | null>): WriteOp[] {
+  const pending = new Map(seen);
+  const out = writes.map((w) => {
+    if (!pending.has(w.path)) return w;
+    const t = pending.get(w.path)!;
+    pending.delete(w.path);
+    if (t === null) return w.mustExist ? w : { ...w, mustNotExist: true };
+    return t ? { ...w, mustNotExist: false, mustExist: false, updateTime: t } : { ...w, mustNotExist: false, mustExist: true };
+  });
+  for (const [path, t] of pending) out.push(t === null ? { path, verify: true, mustNotExist: true } : t ? { path, verify: true, updateTime: t } : { path, verify: true, mustExist: true });
+  return out;
 }
 
 const data = <T>(doc: Doc | null | undefined): T | null => (doc ? (doc.data as T) : null);

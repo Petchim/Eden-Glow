@@ -56,6 +56,8 @@ beforeAll(() => {
       if (graphFails) return new Response(JSON.stringify({ error: { message: 'Service unavailable', code: 2 } }), { status: 503 });
       return new Response(JSON.stringify({ messages: [{ id: `wamid.${sent.length}` }] }), { status: 200 });
     }
+    // like production Firestore: a signed-in user (the Loyalty Bot) may not start server-side transactions
+    if (url.endsWith(':beginTransaction')) return new Response(JSON.stringify({ error: { code: 403, message: 'Missing or insufficient permissions.', status: 'PERMISSION_DENIED' } }), { status: 403 });
     if (!url.startsWith('http://127.0.0.1')) throw new Error(`Unexpected network call in test: ${url}`);
     return realFetch(input, init);
   });
