@@ -57,6 +57,16 @@ export interface Customer {
   status: CustomerStatus;
   createdAt: ISODate;
   updatedAt?: ISODateTime;
+  /** The normalised mobile number (src/lib/phoneKey.ts); its customerPhones/{phoneKey} entry points back here. */
+  phoneKey?: string;
+  /** 'website' = created automatically by a booking on the public site. */
+  source?: 'website';
+}
+
+/** customerPhones/{phoneKey}: one customer per mobile number (see firestore.rules). */
+export interface CustomerPhoneIndex {
+  customerId: string;
+  createdAt: ISODateTime;
 }
 
 /** appointments/{id}. Never deleted; cancelled instead. */
@@ -73,6 +83,26 @@ export interface Appointment {
   invoiceId: string | null;
   createdAt: ISODateTime;
   updatedAt?: ISODateTime;
+  /** 'website' = booked by a visitor on the public site (no customer / services linked yet). */
+  source?: 'website';
+  /** What the visitor typed, kept until the owner links a customer and services. */
+  request?: WebsiteBookingRequest;
+}
+
+/** The details a visitor gives on the public booking form. */
+export interface WebsiteBookingRequest {
+  name: string;
+  phone: string;
+  /** Service category, e.g. "Hair". */
+  service: string;
+  /** Chosen treatment, or '' when they asked for advice. */
+  treatment: string;
+  /** Email, if the visitor gave one. */
+  email?: string;
+  /** Normalised mobile number (bookings saved by the Worker). */
+  phoneKey?: string;
+  /** Whether the Worker linked an existing customer or created a new one. */
+  linked?: 'existing' | 'new';
 }
 
 /** One bill line, keeping the price it was billed at. */

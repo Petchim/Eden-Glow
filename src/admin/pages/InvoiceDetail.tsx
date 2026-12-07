@@ -5,15 +5,14 @@ import { Avatar, Badge, Card, ErrorNote, Field, Loading, Modal, PageHeader } fro
 import { api, newIdempotencyKey, type InvoiceDetail as Invoice, type InvoiceView } from '../api/index.ts';
 import { loyaltyApi } from '../api/loyalty.ts';
 import { asApiError, useAction, useAdminTitle, useApi } from '../hooks.ts';
-import { PAYMENT_METHODS, PAYMENT_STATUS_LABEL, fmtDate, fmtDateTime, methodLabel, money } from '../lib/format.ts';
-import { downloadInvoicePdf } from '../lib/invoicePdf.ts';
+import { PAYMENT_METHODS, PAYMENT_STATUS_LABEL, fmtDateTime, methodLabel, money } from '../lib/format.ts';
+import { buildInvoicePdf, downloadInvoicePdf } from '../lib/invoicePdf.ts';
 import { invoiceLinkUrl } from '../lib/loyalty.ts';
-import { amount, type WaType, type WaVars } from '../lib/whatsappLink.ts';
+import { amount, waPhone, waUrl, type WaType, type WaVars } from '../lib/whatsappLink.ts';
 import InvoiceRewards from '../components/InvoiceRewards.tsx';
 import InvoicePaper from '../components/InvoicePaper.tsx';
-import InvoiceLinkCard, { type CreatedLink } from '../components/InvoiceLinkCard.tsx';
+import type { CreatedLink } from '../components/InvoiceLinkCard.tsx';
 import WhatsAppSend from '../components/WhatsAppSend.tsx';
-import WhatsAppHistory from '../components/WhatsAppHistory.tsx';
 import { coinsText, useInvoiceCoins } from '../components/useInvoiceCoins.ts';
 
 interface PaymentModalProps {
@@ -24,7 +23,11 @@ interface PaymentModalProps {
 }
 
 function PaymentModal({ inv, open, onClose, onSaved }: PaymentModalProps) {
-  const [form, setForm] = useState({ amount: '', method: 'cash', reference: '' });
+  const [form, setForm] = useState({
+    amount: '',
+    method: 'cash',
+    reference: '',
+  });
   const key = useRef(newIdempotencyKey());
   const { busy, error, run } = useAction();
   useEffect(() => {
@@ -95,9 +98,9 @@ export default function InvoiceDetail() {
   const coins = useInvoiceCoins(inv && inv.status === 'issued' ? inv : null, coinsVersion + (inv?.paid ?? 0));
   // a private link made on this visit (its token cannot be read back later)
   const [link, setLink] = useState<CreatedLink | null>(null);
-  const [linkVersion, setLinkVersion] = useState(0);
   const [linkErr, setLinkErr] = useState<string | null>(null);
-  const [waVersion, setWaVersion] = useState(0);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareMsg, setShareMsg] = useState<string | null>(null);
   useEffect(() => setLink(null), [id]);
 
   useEffect(() => {
@@ -111,14 +114,15 @@ export default function InvoiceDetail() {
 
   const footer = settings.data?.invoiceFooter || 'Thank you for choosing Eden Glow Studio. We look forward to serving you again.';
   const cust: { phone?: string; email?: string } = inv.customer || inv.walkIn || {};
-  const share = `Hello ${inv.customerName}, here is your Eden Glow Studio invoice ${inv.number} dated ${fmtDate(inv.date)}. Total ${money(inv.total)}, paid ${money(inv.paid)}${inv.balance ? `, balance ${money(inv.balance)}` : ''}. Thank you!`;
   const rewardCoins = coinsText(coins.data);
 
   const createLink = async (days: number): Promise<CreatedLink> => {
     const r = await loyaltyApi.invoices.share(inv.id, days);
-    const made = { url: invoiceLinkUrl(window.location.origin, r.token), expiresAt: r.expiresAt };
+    const made = {
+      url: invoiceLinkUrl(window.location.origin, r.token),
+      expiresAt: r.expiresAt,
+    };
     setLink(made);
-    setLinkVersion((v) => v + 1);
     return made;
   };
   const waTypes: WaType[] = ['INVOICE', ...(inv.balance > 0 ? (['PAYMENT_REMINDER'] as const) : []), ...(inv.customerId && coins.data?.status === 'credited' ? (['REWARDS'] as const) : [])];
@@ -130,7 +134,7 @@ export default function InvoiceDetail() {
       paidAmount: amount(inv.paid),
       balanceDue: amount(inv.balance),
       paymentStatus: PAYMENT_STATUS_LABEL[inv.paymentStatus],
-      rewardCoins: type === 'REWARDS' ? coins.data?.coins : rewardCoins ?? '0',
+      rewardCoins: type === 'REWARDS' ? coins.data?.coins : (rewardCoins ?? '0'),
       availableCoins: coins.data?.available,
     };
     if ((type === 'INVOICE' || type === 'PAYMENT_REMINDER') && loyaltyApi.available) {
@@ -153,6 +157,45 @@ export default function InvoiceDetail() {
     } finally {
       setPdfBusy(false);
       setMenu(false);
+    }
+  };
+  /* Share the bill PDF on WhatsApp by hand. Where the browser can share files (phones, Chrome on
+     Windows) the share sheet opens with the PDF attached: pick WhatsApp and the customer. Otherwise
+     the PDF is downloaded and the customer's WhatsApp chat opens: attach the file and press Send. */
+  const waNumber = waPhone(cust.phone || '');
+  const shareText = `Hello ${inv.customerName}, here is your Eden Glow Studio invoice ${inv.number} for ₹${amount(inv.total)}${inv.balance ? ` (balance due ₹${amount(inv.balance)})` : ''}. Thank you!`;
+  const sharePdf = async () => {
+    const fileName = `${inv.number || 'invoice'}.pdf`;
+    const probe = new File([''], fileName, { type: 'application/pdf' });
+    const canShareFile = typeof navigator.canShare === 'function' && navigator.canShare({ files: [probe] });
+    // open the chat tab now, while the click still counts (popup blockers), then fill it in
+    const chat = !canShareFile && waNumber ? window.open('', '_blank') : null;
+    setShareBusy(true);
+    setShareMsg(null);
+    try {
+      const doc = await buildInvoicePdf(inv, footer, { rewardCoins });
+      const file = new File([doc.output('blob')], fileName, { type: 'application/pdf' });
+      if (canShareFile) {
+        try {
+          await navigator.share({ files: [file], text: shareText });
+          setShareMsg('Choose WhatsApp and the customer in the share window, then press Send.');
+        } catch (e) {
+          if ((e as Error).name !== 'AbortError') throw e;
+        }
+        return;
+      }
+      doc.save(fileName);
+      if (chat) {
+        chat.location.href = waUrl(waNumber!, shareText);
+        setShareMsg(`${fileName} was downloaded. In the WhatsApp chat that opened, attach it (📎 → Document) and press Send.`);
+      } else {
+        setShareMsg(`${fileName} was downloaded. Open WhatsApp, attach it to the customer's chat and press Send.`);
+      }
+    } catch (e) {
+      chat?.close();
+      setShareMsg(`Could not prepare the PDF: ${asApiError(e).message}`);
+    } finally {
+      setShareBusy(false);
     }
   };
   const saveNote = async () => {
@@ -202,7 +245,7 @@ export default function InvoiceDetail() {
       <div className="ad-inv-layout">
         <InvoicePaper inv={inv} footer={footer} rewardCoins={rewardCoins} />
 
-        <aside className="ad-stack-lg ad-inv-side">
+        <aside className="ad-inv-side ad-inv-cards">
           <Card title="Payment Information" icon="wallet">
             <p className={`ad-pay-state ad-pay-state--${inv.paymentStatus}`}>
               <AIcon name={inv.paymentStatus === 'paid' ? 'check' : 'info'} size={16} />
@@ -235,8 +278,6 @@ export default function InvoiceDetail() {
 
           <InvoiceRewards invoice={inv} expected={coins.data?.status === 'expected' ? coins.data.coins : coins.data ? 0 : null} onCredited={() => setCoinsVersion((v) => v + 1)} />
 
-          <InvoiceLinkCard invoiceId={inv.id} link={link} create={createLink} version={linkVersion} />
-
           <Card title="Customer Information" icon="user">
             {inv.customer ? (
               <Link to={`/admin/customers?id=${inv.customer.id}`} className="ad-row ad-row--link">
@@ -250,12 +291,15 @@ export default function InvoiceDetail() {
               </Link>
             ) : (
               <p className="ad-muted">
-                Walk-in customer{inv.walkIn?.name && inv.walkIn.name !== 'Walk-in customer' ? ` · ${inv.walkIn.name}` : ''}
+                Walk-in customer
+                {inv.walkIn?.name && inv.walkIn.name !== 'Walk-in customer' ? ` · ${inv.walkIn.name}` : ''}
                 {inv.walkIn?.phone ? ` · ${inv.walkIn.phone}` : ''}
               </p>
             )}
           </Card>
+        </aside>
 
+        <div className="ad-inv-side ad-inv-below">
           <Card title="Actions" icon="settings">
             <div className="ad-stack">
               <button type="button" className="ad-qa" onClick={() => window.print()}>
@@ -264,33 +308,25 @@ export default function InvoiceDetail() {
               <button type="button" className="ad-qa" onClick={pdf} disabled={pdfBusy}>
                 <AIcon name="download" size={20} /> {pdfBusy ? 'Preparing PDF…' : 'Download PDF'}
               </button>
+              <button type="button" className="ad-qa" onClick={sharePdf} disabled={shareBusy}>
+                <AIcon name="phone" size={20} /> {shareBusy ? 'Preparing PDF…' : 'Share PDF on WhatsApp'}
+              </button>
+              {shareMsg && <p className="ad-alert ad-alert--info">{shareMsg}</p>}
               {cust.phone && (
                 <WhatsAppSend
-                  customer={{ id: inv.customerId, name: inv.customerName, phone: cust.phone }}
+                  customer={{
+                    id: inv.customerId,
+                    name: inv.customerName,
+                    phone: cust.phone,
+                  }}
                   types={waTypes}
                   relatedType="invoice"
                   relatedId={inv.id}
                   vars={waVars}
-                  onOpened={() => setWaVersion((v) => v + 1)}
-                  note={(t) => (t === 'INVOICE' || t === 'PAYMENT_REMINDER') && loyaltyApi.available ? linkErr || 'The message includes a private link to this bill (made when you open this preview, valid 30 days, revocable under “Customer Invoice Link”).' : null}
+                  note={(t) => ((t === 'INVOICE' || t === 'PAYMENT_REMINDER') && loyaltyApi.available ? linkErr || 'The message includes a private link to this bill (made when you open this preview, valid 30 days).' : null)}
                 />
               )}
-              {cust.email && (
-                <a className="ad-qa" href={`mailto:${cust.email}?subject=${encodeURIComponent(`Your invoice ${inv.number}`)}&body=${encodeURIComponent(share)}`}>
-                  <AIcon name="mail" size={20} /> Send via Email
-                </a>
-              )}
-              <Link to="/admin/invoices/new" className="ad-qa">
-                <AIcon name="plus" size={20} /> Create New Invoice
-              </Link>
-              <Link to="/admin/invoices" className="ad-qa">
-                <AIcon name="chevronLeft" size={20} /> Back to Invoices
-              </Link>
             </div>
-          </Card>
-
-          <Card title="WhatsApp History" icon="phone">
-            <WhatsAppHistory by={{ relatedId: inv.id }} version={waVersion} />
           </Card>
 
           <Card title="Notes (Internal)" icon="note">
@@ -305,7 +341,7 @@ export default function InvoiceDetail() {
               {noteSaved && <span className="ad-ok">Saved</span>}
             </div>
           </Card>
-        </aside>
+        </div>
       </div>
 
       <PaymentModal

@@ -6,6 +6,7 @@ import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimes
 /* firestore.rules against the Firestore emulator. */
 let env: RulesTestEnvironment;
 const OWNER = 'owner-uid';
+const BOOKING_BOT = 'booking-bot-uid';
 
 const service = (over = {}) => ({ name: 'Cut', category: 'Hair', price: 800, durationMin: 45, image: '', active: true, published: false, ...over });
 const issued = (over = {}) => ({
@@ -25,6 +26,7 @@ beforeEach(async () => {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, 'admins', OWNER), { name: 'Owner', email: 'owner@example.com' });
+    await setDoc(doc(db, 'bookingBots', BOOKING_BOT), { note: 'website bookings' });
     await setDoc(doc(db, 'services', 'pub'), service({ published: true }));
     await setDoc(doc(db, 'services', 'priv'), service({ name: 'Secret', published: false }));
     await setDoc(doc(db, 'customers', 'c1'), { name: 'Customer', phone: '+91 90000 00001', email: '', area: '', notes: '', status: 'active', createdAt: '2026-10-01' });
@@ -37,6 +39,7 @@ beforeEach(async () => {
 const visitor = () => env.unauthenticatedContext().firestore();
 const stranger = () => env.authenticatedContext('someone-else').firestore();
 const owner = () => env.authenticatedContext(OWNER).firestore();
+const bookingBot = () => env.authenticatedContext(BOOKING_BOT).firestore();
 
 describe('public visitors', () => {
   it('can read published services only', async () => {
@@ -53,6 +56,106 @@ describe('public visitors', () => {
     await assertFails(getDoc(doc(visitor(), 'invoices', 'i1')));
     await assertFails(setDoc(doc(visitor(), 'services', 'x'), service({ name: 'Hack' })));
     await assertFails(addDoc(collection(visitor(), 'customers'), { name: 'X' }));
+  });
+});
+
+describe('website bookings', () => {
+  const booking = (over = {}) => ({
+    customerId: '', serviceIds: [], date: '2026-12-20', time: '15:30', staff: '', status: 'upcoming', notes: 'Bridal trial', invoiceId: null,
+    createdAt: '2026-12-07T10:00:00.000Z', source: 'website',
+    request: { name: 'Asha', phone: '+91 98765 43210', service: 'Hair', treatment: 'Haircuts & styling' }, ...over,
+  });
+  it('a visitor can add a booking but not read, change or delete one', async () => {
+    await assertSucceeds(addDoc(collection(visitor(), 'appointments'), booking()));
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'appointments', 'a1'), booking()));
+    await assertFails(getDoc(doc(visitor(), 'appointments', 'a1')));
+    await assertFails(updateDoc(doc(visitor(), 'appointments', 'a1'), { status: 'cancelled' }));
+    await assertFails(deleteDoc(doc(visitor(), 'appointments', 'a1')));
+  });
+  it('rejects a booking that is not a plain website request', async () => {
+    await assertFails(addDoc(collection(visitor(), 'appointments'), booking({ status: 'completed' })));
+    await assertFails(addDoc(collection(visitor(), 'appointments'), booking({ customerId: 'c1' })));
+    await assertFails(addDoc(collection(visitor(), 'appointments'), booking({ source: 'admin' })));
+    await assertFails(addDoc(collection(visitor(), 'appointments'), booking({ date: 'tomorrow' })));
+    await assertFails(addDoc(collection(visitor(), 'appointments'), booking({ isAdmin: true })));
+    await assertFails(addDoc(collection(visitor(), 'appointments'), booking({ request: { name: 'A', phone: '123', service: '', treatment: '' } })));
+  });
+  it('the owner can see it, set its status and later link a customer and services', async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'appointments', 'a1'), booking()));
+    await assertSucceeds(getDoc(doc(owner(), 'appointments', 'a1')));
+    await assertSucceeds(updateDoc(doc(owner(), 'appointments', 'a1'), { status: 'cancelled', updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(owner(), 'appointments', 'a1'), { customerId: 'c1', serviceIds: ['pub'], status: 'upcoming', updatedAt: serverTimestamp() }));
+  });
+});
+
+describe('the Booking Bot (website bookings through the Worker)', () => {
+  const KEY = '918124208240';
+  const newCustomer = (over = {}) => ({ name: 'Petchi S', phone: '+91 81242 08240', email: '', area: '', notes: '', status: 'active', createdAt: '2026-12-07', phoneKey: KEY, source: 'website', ...over });
+  const linkedBooking = (customerId: string, over = {}) => ({
+    customerId, serviceIds: [], date: '2026-12-20', time: '15:30', staff: '', status: 'upcoming', notes: '', invoiceId: null, createdAt: '2026-12-07T10:00:00.000Z', source: 'website',
+    request: { name: 'Petchi S', phone: '8124208240', service: 'Hair', treatment: '', phoneKey: KEY, linked: 'new' }, ...over,
+  });
+  const ownerCustomer = (key: string) => {
+    const { source: _web, ...rest } = newCustomer({ phoneKey: key });
+    return rest;
+  };
+  const seedExisting = () =>
+    env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', 'c-old'), { name: 'Old', phone: '81242 08240', email: '', area: '', notes: '', status: 'active', createdAt: '2026-01-01', phoneKey: KEY });
+      await setDoc(doc(ctx.firestore(), 'customerPhones', KEY), { customerId: 'c-old', createdAt: new Date() });
+    });
+
+  it('creates a new customer, its phone entry and the linked booking in one commit', async () => {
+    const db = bookingBot();
+    const b = writeBatch(db);
+    b.set(doc(db, 'customers', 'c-new'), newCustomer());
+    b.set(doc(db, 'customerPhones', KEY), { customerId: 'c-new', createdAt: serverTimestamp() });
+    b.set(doc(db, 'appointments', 'web_1'), linkedBooking('c-new'));
+    await assertSucceeds(b.commit());
+  });
+  it('cannot create a customer for a number that already has one, nor a customer without its phone entry', async () => {
+    await seedExisting();
+    const db = bookingBot();
+    const b = writeBatch(db);
+    b.set(doc(db, 'customers', 'c-dup'), newCustomer());
+    b.set(doc(db, 'appointments', 'web_2'), linkedBooking('c-dup'));
+    await assertFails(b.commit());
+    await assertFails(setDoc(doc(bookingBot(), 'customers', 'c-lone'), newCustomer({ phoneKey: '919000000009' })));
+  });
+  it('links an existing customer only through the phone entry, never an id of its choosing', async () => {
+    await seedExisting();
+    await assertSucceeds(setDoc(doc(bookingBot(), 'appointments', 'web_3'), linkedBooking('c-old', { request: { name: 'X Y', phone: '8124208240', service: 'Hair', treatment: '', phoneKey: KEY, linked: 'existing' } })));
+    await assertFails(setDoc(doc(bookingBot(), 'appointments', 'web_4'), linkedBooking('c1')));
+    await assertFails(setDoc(doc(bookingBot(), 'appointments', 'web_5'), linkedBooking('c-old', { status: 'completed' })));
+  });
+  it('can look up one phone entry but cannot read, list or change customers', async () => {
+    await seedExisting();
+    await assertSucceeds(getDoc(doc(bookingBot(), 'customerPhones', KEY)));
+    await assertFails(getDocs(collection(bookingBot(), 'customerPhones')));
+    await assertFails(getDoc(doc(bookingBot(), 'customers', 'c-old')));
+    await assertFails(getDocs(collection(bookingBot(), 'customers')));
+    await assertFails(updateDoc(doc(bookingBot(), 'customers', 'c-old'), { name: 'Changed' }));
+    await assertFails(updateDoc(doc(bookingBot(), 'customerPhones', KEY), { customerId: 'c1' }));
+    await assertFails(deleteDoc(doc(bookingBot(), 'customerPhones', KEY)));
+    await assertFails(getDocs(collection(bookingBot(), 'appointments')));
+    await assertFails(getDocs(collection(bookingBot(), 'invoices')));
+  });
+  it('visitors cannot read or write customers or the phone index', async () => {
+    await seedExisting();
+    await assertFails(getDoc(doc(visitor(), 'customerPhones', KEY)));
+    await assertFails(getDocs(collection(visitor(), 'customerPhones')));
+    await assertFails(getDoc(doc(visitor(), 'customers', 'c-old')));
+    await assertFails(setDoc(doc(visitor(), 'customerPhones', '919000000001'), { customerId: 'c1', createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(visitor(), 'customers', 'cx'), newCustomer({ phoneKey: '919000000001' })));
+  });
+  it('the owner keeps a customer and its phone entry in step', async () => {
+    const db = owner();
+    const b = writeBatch(db);
+    b.set(doc(db, 'customers', 'c-own'), ownerCustomer('919000000002'));
+    b.set(doc(db, 'customerPhones', '919000000002'), { customerId: 'c-own', createdAt: serverTimestamp() });
+    await assertSucceeds(b.commit());
+    // a phoneKey that doesn't point back to the customer is refused
+    await assertFails(setDoc(doc(owner(), 'customers', 'c-bad'), ownerCustomer('919000000002')));
   });
 });
 

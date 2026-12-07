@@ -27,6 +27,9 @@ export const K = {
   bot: 'bot:session',
   loyaltyBot: 'bot:session:loyalty',
   loyaltyDaily: (day: string) => `loyalty:daily:${day}`,
+  bookingBot: 'bot:session:booking',
+  /** Website bookings from one address in one hour (spam limit). */
+  bookingRate: (who: string, hour: string) => `booking:rate:${who}:${hour}`,
 } as const;
 
 export async function getJson<T>(kv: KVLike, key: string): Promise<T | null> {

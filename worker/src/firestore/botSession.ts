@@ -25,7 +25,7 @@ export class BotSignInError extends Error {
   }
 }
 
-/** Which bot signs in: the Sync Bot (Instagram gallery) or the Loyalty Bot (rewards ledger only). */
+/** Which bot signs in: the Sync Bot (Instagram gallery), the Loyalty Bot (rewards ledger only) or the Booking Bot (website bookings only). */
 export interface BotIdentity {
   label: string;
   email: string;
@@ -34,6 +34,8 @@ export interface BotIdentity {
 }
 export const syncBot = (env: Env): BotIdentity => ({ label: 'Sync Bot', email: env.SYNC_BOT_EMAIL, password: env.SYNC_BOT_PASSWORD, kvKey: K.bot });
 export const loyaltyBot = (env: Env): BotIdentity => ({ label: 'Loyalty Bot', email: env.LOYALTY_BOT_EMAIL || '', password: env.LOYALTY_BOT_PASSWORD || '', kvKey: K.loyaltyBot });
+/** Website bookings only: finds/creates the customer for a booking and saves the appointment. */
+export const bookingBot = (env: Env): BotIdentity => ({ label: 'Booking Bot', email: env.BOOKING_BOT_EMAIL || '', password: env.BOOKING_BOT_PASSWORD || '', kvKey: K.bookingBot });
 
 export async function botSession(env: Env, key: CryptoKey, fetch: Fetch, now = Date.now(), who: BotIdentity = syncBot(env)): Promise<BotSession> {
   const cached = await getJson<{ uid: string; exp: number; token: EncryptedValue }>(env.IG_KV, who.kvKey);

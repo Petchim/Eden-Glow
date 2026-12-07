@@ -33,9 +33,11 @@ function ApptForm({ open, appt, defaultDate, onClose, onSaved }: ApptFormProps) 
   useEffect(() => {
     if (!open) return;
     setError(null);
-    setQ('');
+    // a website booking: search the visitor's number first, so an existing customer is linked instead of duplicated
+    setQ(appt?.needsCustomer ? (appt.customerPhone ?? '').replace(/\D/g, '').slice(-10) : '');
     setForm(appt ? { ...appt } : { date: defaultDate || today(), time: '10:00', serviceIds: [], staff: '', notes: '', status: 'upcoming' });
-    setCustomer(appt ? { id: appt.customerId ?? '', name: appt.customerName ?? '', phone: appt.customerPhone ?? '' } : null);
+    // A website booking has no customer yet: start with the search open so the owner links or adds one.
+    setCustomer(appt?.customerId ? { id: appt.customerId, name: appt.customerName ?? '', phone: appt.customerPhone ?? '' } : null);
   }, [open, appt, defaultDate, setError]);
   useEffect(() => {
     if (!open || customer) return undefined;
@@ -52,6 +54,12 @@ function ApptForm({ open, appt, defaultDate, onClose, onSaved }: ApptFormProps) 
       return { ...f, serviceIds: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id] };
     });
   const fe: FieldErrors = error?.fields || {};
+  /** Turns the website visitor's name and phone into a customer record and picks it. */
+  const addRequester = async () => {
+    const phone = (appt?.customerPhone ?? '').replace(/[^\d+\s-]/g, '').trim();
+    const c = await run(() => api.customers.create({ name: appt?.customerName, phone }));
+    if (c) setCustomer(c);
+  };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const r = await run(() => api.appointments.save({ ...form, customerId: customer?.id }));
@@ -77,7 +85,18 @@ function ApptForm({ open, appt, defaultDate, onClose, onSaved }: ApptFormProps) 
       }
     >
       <form id="ad-appt-form" className="ad-form-grid" onSubmit={submit} noValidate>
-        {error && !error.fields && <p className="ad-alert ad-alert--error ad-span-2">{error.message}</p>}
+        {error && (!error.fields || fe.name || fe.phone) && <p className="ad-alert ad-alert--error ad-span-2">{fe.phone || fe.name || error.message}</p>}
+        {appt?.toConfirm && !appt.needsCustomer && (
+          <p className="ad-alert ad-alert--info ad-span-2">
+            Booked on the website{appt.bookedAs ? <> as <b>{appt.bookedAs}</b></> : ''} for <b>{appt.requested}</b>
+            {appt.linkedAs === 'new' ? ' (new customer created from the booking)' : appt.linkedAs === 'existing' ? ' (matched to this existing customer by mobile number)' : ''}. Choose the services to confirm it.
+          </p>
+        )}
+        {appt?.needsCustomer && (
+          <p className="ad-alert ad-alert--info ad-span-2">
+            Booked on the website by <b>{appt.customerName}</b> ({appt.customerPhone}) for <b>{appt.requested}</b>. Link a customer and choose the services to confirm it.
+          </p>
+        )}
         <Field label="Customer" required error={fe.customerId} className="ad-span-2">
           {(p) =>
             customer ? (
@@ -102,6 +121,13 @@ function ApptForm({ open, appt, defaultDate, onClose, onSaved }: ApptFormProps) 
                   ))}
                   {!matches.length && <span className="ad-muted">No match. Add the customer on the Customers page first.</span>}
                 </div>
+                {appt?.needsCustomer && (
+                  <p className="ad-mt-s">
+                    <button type="button" className="ad-btn ad-btn--soft ad-btn--sm" disabled={busy} onClick={addRequester}>
+                      Add {appt.customerName} ({appt.customerPhone}) as a new customer
+                    </button>
+                  </p>
+                )}
               </div>
             )
           }
@@ -155,14 +181,19 @@ function ApptForm({ open, appt, defaultDate, onClose, onSaved }: ApptFormProps) 
 export default function Appointments() {
   useAdminTitle('Appointments');
   const [params, setParams] = useSearchParams();
-  const [view, setView] = useState<'day' | 'upcoming'>('day');
+  const [view, setView] = useState<'day' | 'upcoming' | 'requests'>(params.get('view') === 'requests' ? 'requests' : 'day');
   const date = params.get('date') || today();
   const [status, setStatus] = useState<'all' | AppointmentStatus>('all');
   const [q, setQ] = useState('');
   const dq = useDebounced(q);
   const [edit, setEdit] = useState<Partial<AppointmentView> | null>(params.get('new') ? {} : null);
-  const range = view === 'day' ? { from: date, to: date } : { from: today(), to: addDays(today(), 13) };
-  const { data, error, loading, reload, setData } = useApi(() => api.appointments.list({ ...range, status, q: dq }), [range.from, range.to, status, dq]);
+  // 'requests' = website bookings still waiting for the owner, on any date
+  const range = view === 'day' ? { from: date, to: date } : view === 'upcoming' ? { from: today(), to: addDays(today(), 13) } : {};
+  const { data: all, error, loading, reload, setData: setAll } = useApi(() => api.appointments.list({ ...range, status: view === 'requests' ? 'upcoming' : status, q: dq }), [range.from, range.to, status, dq, view]);
+  const data = view === 'requests' ? all?.filter((a) => a.toConfirm) ?? null : all;
+  const setData = (next: AppointmentView[]) => setAll(view === 'requests' && all ? all.map((x) => next.find((n) => n.id === x.id) ?? x) : next);
+  // new website bookings (and edits made elsewhere) show up without reloading the page
+  useEffect(() => api.onChange?.(reload), [reload]);
   const statusAction = useAction();
 
   const setDate = (d: string) => setParams({ date: d });
@@ -199,6 +230,7 @@ export default function Appointments() {
             options={[
               { value: 'day', label: 'Day' },
               { value: 'upcoming', label: 'Next 14 days' },
+              { value: 'requests', label: 'Website requests' },
             ]}
           />
           {view === 'day' && (
@@ -228,6 +260,7 @@ export default function Appointments() {
           </select>
         </div>
 
+        {view === 'requests' && <p className="ad-day-title">Website bookings waiting to be confirmed<span className="ad-muted"> · {data?.length || 0}</span></p>}
         {view === 'day' && (
           <p className="ad-day-title">
             {fmtLongDate(parseDate(date))}
@@ -243,7 +276,7 @@ export default function Appointments() {
         {loading && !data ? (
           <Loading rows={6} />
         ) : !data?.length ? (
-          <Empty icon="calendar" title="No appointments" text="Book one with “New Appointment”." />
+          <Empty icon="calendar" title={view === 'requests' ? 'No website requests' : 'No appointments'} text={view === 'requests' ? 'New bookings from the website will appear here.' : 'Book one with “New Appointment”.'} />
         ) : (
           Object.entries(groups).map(([d, list]) => (
             <div key={d} className="ad-appt-group">
@@ -255,14 +288,24 @@ export default function Appointments() {
                     <span className="ad-person ad-appt-who">
                       <Avatar name={a.customerName} size={40} />
                       <span className="ad-row-main">
-                        <b>{a.customerName}</b>
-                        <small>{a.customerPhone}</small>
+                        <b>
+                          {a.customerName}
+                          {a.source === 'website' && <span className="ad-badge ad-badge--blue ad-ml-s">Website</span>}
+                          {a.linkedAs === 'new' && <span className="ad-badge ad-badge--green ad-ml-s">New customer</span>}
+                          {a.linkedAs === 'existing' && <span className="ad-badge ad-badge--grey ad-ml-s">Existing customer</span>}
+                        </b>
+                        <small>
+                          {a.customerPhone}
+                          {a.bookedAs ? ` · booked as “${a.bookedAs}”` : ''}
+                        </small>
                       </span>
                     </span>
                     <span className="ad-appt-svc">
-                      {a.services.map((s) => s.name).join(', ')}
+                      {a.services.length ? a.services.map((s) => s.name).join(', ') : a.requested || '—'}
                       <small className="ad-muted ad-block">
-                        {a.services.reduce((t, s) => t + (s.durationMin ?? 0), 0)} mins{a.staff ? ` · ${a.staff}` : ''}
+                        {a.services.length ? `${a.services.reduce((t, s) => t + (s.durationMin ?? 0), 0)} mins` : 'Requested online'}
+                        {a.staff ? ` · ${a.staff}` : ''}
+                        {a.source === 'website' && !a.services.length && a.notes ? ` · “${a.notes}”` : ''}
                       </small>
                     </span>
                     <span className="ad-appt-status">
@@ -279,13 +322,26 @@ export default function Appointments() {
                         <Link to={`/admin/invoices/${a.invoiceId}`} className="ad-btn ad-btn--ghost ad-btn--sm">
                           View Bill
                         </Link>
-                      ) : (
+                      ) : a.needsCustomer ? (
                         a.status !== 'cancelled' &&
                         a.status !== 'no_show' && (
-                          <Link to={`/admin/invoices/new?appointment=${a.id}`} className="ad-btn ad-btn--soft ad-btn--sm">
-                            Create Bill
-                          </Link>
+                          <button type="button" className="ad-btn ad-btn--soft ad-btn--sm" onClick={() => setEdit(a)}>
+                            Confirm details
+                          </button>
                         )
+                      ) : (
+                        <>
+                          {a.toConfirm && a.status === 'upcoming' && (
+                            <button type="button" className="ad-btn ad-btn--ghost ad-btn--sm" onClick={() => setEdit(a)}>
+                              Confirm details
+                            </button>
+                          )}
+                          {a.status !== 'cancelled' && a.status !== 'no_show' && (
+                            <Link to={`/admin/invoices/new?appointment=${a.id}`} className="ad-btn ad-btn--soft ad-btn--sm">
+                              Create Bill
+                            </Link>
+                          )}
+                        </>
                       )}
                       {a.customerPhone && a.status !== 'cancelled' && a.status !== 'no_show' && (
                         <WhatsAppSend

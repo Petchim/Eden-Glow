@@ -31,6 +31,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   onSnapshot,
@@ -46,6 +47,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { firebase, firebaseConfigured, missingFirebaseConfig } from '../../lib/firebase.ts';
+import { phoneKey } from '../../lib/phoneKey.ts';
 import type {
   AdminProfile,
   AdminRecord,
@@ -190,10 +192,14 @@ const { validate, views } = createEngine(getDb);
 
 /* ---------- live sync ---------- */
 let sync: { unsubs: Unsubscribe[]; ready: Promise<void> } | null = null;
+const listeners = new Set<() => void>();
+/** Tell open screens the data changed (after the first load, so screens don't reload twice). */
+const notifyChange = () => listeners.forEach((l) => l());
 
 function stopSync() {
   if (sync) sync.unsubs.forEach((u) => u());
   sync = null;
+  phoneIndexRun = null;
   for (const n of LISTS) cache[n].clear();
   settingsDoc = null;
   version += 1;
@@ -224,6 +230,7 @@ function startSync(): Promise<void> {
             }
             version += 1;
             if (first) (first = false), loaded();
+            else notifyChange();
           },
           failed,
         ),
@@ -284,6 +291,64 @@ async function requireAdmin() {
     verifiedUid = user.uid;
   }
   await startSync();
+  // once per session, in the background: give older customers their phone-index entry
+  phoneIndexRun ??= backfillPhoneIndex().catch((e) => console.warn('[admin] phone index', e));
+}
+
+/* ---------- one customer per mobile number: customerPhones/{phoneKey} ---------- */
+let phoneIndexRun: Promise<void> | null = null;
+const phoneRef = (key: string) => doc(firebase().db, 'customerPhones', key);
+const duplicatePhone = (): never => fail(422, 'Please check the highlighted fields.', { phone: 'A customer with this phone number already exists.' });
+
+/**
+ * Saves a customer and keeps its customerPhones entry in step, in one transaction, so a website
+ * booking arriving at the same moment can't create a second customer with the same number.
+ * Returns the id and the phoneKey now stored (undefined when the number isn't a clear mobile number).
+ */
+async function saveCustomerDoc(id: string | null, data: ReturnType<typeof validate.customer>): Promise<{ id: string; key?: string }> {
+  const { db } = firebase();
+  const key = phoneKey(data.phone) ?? undefined;
+  const custRef = id ? ref('customers', id) : ref('customers');
+  await runTransaction(db, async (tx) => {
+    // reads first (Firestore transactions require it)
+    const cur = id ? await tx.get(custRef) : null;
+    if (id && !cur?.exists()) fail(404, 'Customer not found.');
+    const oldKey = (cur?.data()?.phoneKey as string | undefined) || undefined;
+    const idx = key ? await tx.get(phoneRef(key)) : null;
+    const oldIdx = oldKey && oldKey !== key ? await tx.get(phoneRef(oldKey)) : null;
+    if (idx?.exists() && idx.data().customerId !== custRef.id) duplicatePhone();
+    if (id) tx.update(custRef, { ...data, phoneKey: key ?? deleteField(), ...stamp() });
+    else tx.set(custRef, { ...data, ...(key ? { phoneKey: key } : {}), createdAt: today(), ...stamp() });
+    if (key && !idx?.exists()) tx.set(phoneRef(key), { customerId: custRef.id, createdAt: serverTimestamp() });
+    // the old number is free again (only if it still pointed here)
+    if (oldIdx?.exists() && oldIdx.data().customerId === custRef.id) tx.delete(phoneRef(oldKey!));
+  });
+  return { id: custRef.id, key };
+}
+
+/**
+ * Customers saved before the phone index existed get their entry, oldest first, so a website booking
+ * finds them instead of creating a duplicate. A number already owned by another customer is left
+ * alone: customers are never merged automatically.
+ */
+async function backfillPhoneIndex() {
+  const { db } = firebase();
+  const todo = [...cache.customers.values()].filter((c) => !c.phoneKey && phoneKey(c.phone)).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  for (const c of todo) {
+    const key = phoneKey(c.phone)!;
+    try {
+      await runTransaction(db, async (tx) => {
+        const cur = await tx.get(ref('customers', c.id));
+        const idx = await tx.get(phoneRef(key));
+        if (!cur.exists() || cur.data().phoneKey) return;
+        if (idx.exists() && idx.data().customerId !== c.id) return;
+        tx.update(ref('customers', c.id), { phoneKey: key, ...stamp() });
+        if (!idx.exists()) tx.set(phoneRef(key), { customerId: c.id, createdAt: serverTimestamp() });
+      });
+    } catch (e) {
+      console.warn('[admin] could not index the phone number of customer', c.id, e);
+    }
+  }
 }
 
 /** Every call: check the owner is signed in, run, and hand the screen its own copy. */
@@ -309,6 +374,10 @@ const invoiceView = (id: string) => {
 
 /* ===================================================================== */
 export const firestoreApi: AdminApi = {
+  onChange(listener) {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  },
   auth: {
     async login({ email, password, remember }: LoginInput) {
       if (!firebaseConfigured()) fail(503, notConfigured());
@@ -370,17 +439,17 @@ export const firestoreApi: AdminApi = {
     get: call(views.customers.get),
     lookup: call(views.customers.lookup),
     create: call(async (input: CustomerInput) => {
-      const r = ref('customers');
-      const data = { ...validate.customer(input), createdAt: today() };
-      await setDoc(r, { ...data, ...stamp() });
-      put('customers', r.id, data);
-      return { id: r.id, ...data };
+      const data = validate.customer(input);
+      const { id, key } = await saveCustomerDoc(null, data);
+      const full = { ...data, createdAt: today(), ...(key ? { phoneKey: key } : {}) };
+      put('customers', id, full);
+      return { id, ...full };
     }),
     update: call(async (id: string, input: CustomerInput) => {
       const c = cached('customers', id, 'Customer not found.');
       const data = validate.customer({ ...c, ...input }, id);
-      await updateDoc(ref('customers', id), { ...data, ...stamp() });
-      put('customers', id, data);
+      const { key } = await saveCustomerDoc(id, data);
+      put('customers', id, { ...data, phoneKey: key });
       return cached('customers', id, 'Customer not found.');
     }),
   },
@@ -430,7 +499,16 @@ export const firestoreApi: AdminApi = {
       put('appointments', r.id, full);
       return views.appointments.view(cached('appointments', r.id, 'Appointment not found.'));
     }),
-    setStatus: call(async (id: string, status: AppointmentStatus) => firestoreApi.appointments.save({ ...cached('appointments', id, 'Appointment not found.'), status })),
+    setStatus: call(async (id: string, status: AppointmentStatus) => {
+      const current = cached('appointments', id, 'Appointment not found.');
+      // A website booking not confirmed yet (no customer or no services), so only its status is written.
+      if (current.source === 'website' && (!current.customerId || !current.serviceIds?.length)) {
+        await updateDoc(ref('appointments', id), { status, ...stamp() });
+        put('appointments', id, { status });
+        return views.appointments.view(cached('appointments', id, 'Appointment not found.'));
+      }
+      return firestoreApi.appointments.save({ ...current, status });
+    }),
   },
 
   /* ---------- invoices ---------- */

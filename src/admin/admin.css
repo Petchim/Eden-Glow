@@ -439,6 +439,7 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
 /* ---------- shared bits ---------- */
 .ad-mt { margin-top: 14px; }
 .ad-mt-s { margin-top: 8px; }
+.ad-ml-s { margin-left: 8px; }
 .ad-block { display: block; }
 .ad-ink { color: var(--ad-ink) !important; }
 .ad-ellipsis { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -475,7 +476,7 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
 .ad-table--tight th { padding: 8px 10px; }
 
 /* ---------- create bill ---------- */
-.ad-bill-top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 18px; align-items: start; }
+.ad-bill-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
 .ad-bill-main { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(320px, 1fr); gap: 18px; align-items: start; }
 .ad-bill-quick .ad-qa { padding: 14px 18px; }
 .ad-picked { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--ad-line-2); border-radius: 12px; background: #fff; }
@@ -518,7 +519,8 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
 .ad-bill-actions .ad-btn { height: 56px; }
 
 /* ---------- invoice paper ---------- */
-.ad-inv-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); gap: 22px; align-items: start; }
+/* invoice on top, then the three info cards in a row, then Actions + Notes, all full width */
+.ad-inv-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .ad-paper {
   background: #fff; border: 1px solid var(--ad-line); border-radius: 14px; box-shadow: 0 20px 50px -30px rgba(122, 24, 48, 0.35);
   padding: clamp(18px, 3vw, 34px); position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 22px;
@@ -555,6 +557,13 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
 .ad-pay-state--partial { color: var(--ad-amber); }
 .ad-pay-state--unpaid { color: var(--ad-red); }
 .ad-inv-side .ad-card-title { font-size: 20px; }
+.ad-inv-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; align-items: stretch; }
+/* Actions (left) and internal notes (right) */
+.ad-inv-below { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: stretch; }
+.ad-inv-cards > .ad-card, .ad-inv-below > .ad-card { display: flex; flex-direction: column; margin: 0; }
+.ad-inv-below .ad-textarea { flex: 1; min-height: 120px; resize: vertical; }
+@media (max-width: 1100px) { .ad-inv-cards { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+@media (max-width: 760px) { .ad-inv-cards, .ad-inv-below { grid-template-columns: minmax(0, 1fr); } }
 .ad-inv-side .ad-textarea { min-height: 70px; }
 
 /* ---------- customers ---------- */
@@ -631,10 +640,6 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
 .ad-settings code, .ad-shell code { background: #f6e7e5; padding: 1px 6px; border-radius: 4px; font-size: 12.5px; }
 
 @media (max-width: 1360px) {
-  .ad-bill-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .ad-bill-quick { grid-column: 1 / -1; }
-  .ad-bill-quick .ad-stack { flex-direction: row; flex-wrap: wrap; }
-  .ad-bill-quick .ad-qa { flex: 1 1 200px; }
   .ad-appt { grid-template-columns: 76px minmax(150px, 1fr) minmax(140px, 1.2fr); }
   .ad-appt-status, .ad-appt-actions { grid-column: 2 / -1; justify-content: flex-start; }
   .ad-appt-actions { grid-column: auto; }
