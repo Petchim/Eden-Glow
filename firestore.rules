@@ -4,7 +4,9 @@ rules_version = '2';
 //
 // Who can do what:
 //   • Public visitors: read services marked `published: true`, and Instagram
-//     gallery posts the owner has published. Nothing else.
+//     gallery posts the owner has published, and add (never read) a website
+//     appointment request. Nothing else. Bookings that create or link a customer
+//     go through the Worker's Booking Bot (see "website bookings" below).
 //   • The salon owner: signed in with Firebase Authentication AND listed at
 //     admins/{uid} (that document is created by hand in the Firebase Console;
 //     no one can create it from the website). Only the owner can read or change
@@ -72,34 +74,127 @@ service cloud.firestore {
       }
     }
 
+    // ---------- website bookings: the Booking Bot ----------
+    // Public bookings go to the Cloudflare Worker (POST /booking), which signs in as a dedicated
+    // Firebase Auth user listed at bookingBots/{uid} (created by hand in the Console). The bot can
+    // ONLY: look up one phone-index entry, add a brand-new customer for a number nobody has yet,
+    // and add a website appointment linked through that index. It cannot list, read or change
+    // customers, and it never touches billing, rewards or gallery data.
+    function isBookingBot() {
+      return signedIn() && exists(/databases/$(database)/documents/bookingBots/$(request.auth.uid));
+    }
+    function isPhoneKey(k) {
+      return k is string && k.matches('^[1-9][0-9]{10,14}$');
+    }
+    function phonePath(key) {
+      return /databases/$(database)/documents/customerPhones/$(key);
+    }
+    function customerPath(id) {
+      return /databases/$(database)/documents/customers/$(id);
+    }
+    match /bookingBots/{uid} {
+      allow read, write: if false;
+    }
+
+    // ---------- one customer per mobile number ----------
+    // customerPhones/{phoneKey} → { customerId }. The id is the normalised number (src/lib/phoneKey.ts),
+    // so creating it is the lock that stops two customers getting the same number, even when two
+    // bookings arrive at the same moment. An entry always points at a customer whose phoneKey is it.
+    match /customerPhones/{key} {
+      allow get: if isAdmin() || isBookingBot();
+      allow list: if isAdmin();
+      allow create: if (isAdmin() || isBookingBot())
+        && isPhoneKey(key)
+        && request.resource.data.keys().hasOnly(['customerId', 'createdAt'])
+        && request.resource.data.customerId is string && request.resource.data.customerId.size() >= 1 && request.resource.data.customerId.size() <= 100
+        && request.resource.data.createdAt == request.time
+        && getAfter(customerPath(request.resource.data.customerId)).data.get('phoneKey', '') == key;
+      allow update: if false;
+      // only once the customer no longer has this number (the owner changed it)
+      allow delete: if isAdmin() && getAfter(customerPath(resource.data.customerId)).data.get('phoneKey', '') != key;
+    }
+
     // ---------- customers ----------
     match /customers/{id} {
       // the Loyalty Bot reads a customer only to show their own private invoice link (Worker)
       allow read: if isAdmin() || isLoyaltyBot();
-      allow create, update: if isAdmin() && validCustomer(request.resource.data);
+      allow create: if (isAdmin() && validCustomer(request.resource.data))
+        || (isBookingBot() && validBotCustomer(request.resource.data));
+      allow update: if isAdmin() && validCustomer(request.resource.data);
       allow delete: if false; // mark inactive instead
 
       function validCustomer(d) {
-        return d.keys().hasOnly(['name', 'phone', 'email', 'area', 'notes', 'status', 'createdAt', 'updatedAt'])
+        return d.keys().hasOnly(['name', 'phone', 'email', 'area', 'notes', 'status', 'createdAt', 'updatedAt', 'phoneKey', 'source'])
           && d.name is string && d.name.size() >= 2 && d.name.size() <= 80
           && d.phone is string && d.phone.size() >= 8 && d.phone.size() <= 20
           && isStr(d.email, 120) && isStr(d.area, 80) && isStr(d.notes, 1000)
           && d.status in ['active', 'inactive']
           && isDate(d.createdAt)
+          && (!('source' in d) || d.source == 'website')
+          // a customer with a phoneKey must own that number's index entry
+          && (!('phoneKey' in d) || (isPhoneKey(d.phoneKey) && getAfter(phonePath(d.phoneKey)).data.customerId == id))
           && stampOk(d);
+      }
+      // A brand-new customer from a website booking: only for a number that has no customer yet.
+      function validBotCustomer(d) {
+        return validCustomer(d)
+          && d.status == 'active' && d.area == '' && d.notes == '' && d.source == 'website'
+          && isPhoneKey(d.phoneKey)
+          && !exists(phonePath(d.phoneKey));
       }
     }
 
     // ---------- appointments ----------
     match /appointments/{id} {
-      allow read: if isAdmin();
-      allow create, update: if isAdmin() && validAppointment(request.resource.data);
+      allow list: if isAdmin();
+      // the Booking Bot may check whether its own website booking was already saved (a retried request)
+      allow get: if isAdmin() || (isBookingBot() && (resource == null || resource.data.get('source', '') == 'website'));
+      // A visitor can only ADD an unlinked booking from the website (never read, change or delete one).
+      // The Booking Bot adds a booking linked to the customer that owns the visitor's number.
+      allow create: if (isAdmin() && validAppointment(request.resource.data))
+        || validWebsiteBooking(request.resource.data)
+        || (isBookingBot() && validBotBooking(request.resource.data));
+      allow update: if isAdmin() && validAppointment(request.resource.data);
       allow delete: if false; // cancel instead
 
+      function validRequest(r, keys) {
+        return r is map
+          && r.keys().hasOnly(keys)
+          && r.name is string && r.name.size() >= 2 && r.name.size() <= 80
+          && r.phone is string && r.phone.size() >= 8 && r.phone.size() <= 20
+          && isStr(r['service'], 60) && r['service'].size() >= 1
+          && isStr(r.treatment, 200);
+      }
+      function newWebsiteBooking(d, keys) {
+        return d.keys().hasOnly(keys)
+          && d.source == 'website'
+          && d.serviceIds == [] && d.staff == '' && d.status == 'upcoming' && d.invoiceId == null
+          && isDate(d.date)
+          && d.time is string && d.time.matches('^[0-9]{2}:[0-9]{2}$')
+          && isStr(d.notes, 500)
+          && d.createdAt is string && d.createdAt.size() <= 40;
+      }
+      function validWebsiteBooking(d) {
+        return newWebsiteBooking(d, ['customerId', 'serviceIds', 'date', 'time', 'staff', 'status', 'notes', 'invoiceId', 'createdAt', 'source', 'request'])
+          && d.customerId == ''
+          && validRequest(d.request, ['name', 'phone', 'service', 'treatment']);
+      }
+      function validBotBooking(d) {
+        return newWebsiteBooking(d, ['customerId', 'serviceIds', 'date', 'time', 'staff', 'status', 'notes', 'invoiceId', 'createdAt', 'source', 'request'])
+          && validRequest(d.request, ['name', 'phone', 'service', 'treatment', 'email', 'phoneKey', 'linked'])
+          && isStr(d.request.get('email', ''), 120)
+          && d.request.linked in ['existing', 'new']
+          && isPhoneKey(d.request.phoneKey)
+          // linked to the customer that owns this number (never an id taken from the visitor)
+          && d.customerId is string && d.customerId.size() >= 1
+          && getAfter(phonePath(d.request.phoneKey)).data.customerId == d.customerId;
+      }
+
       function validAppointment(d) {
-        return d.keys().hasOnly(['customerId', 'serviceIds', 'date', 'time', 'staff', 'status', 'notes', 'invoiceId', 'createdAt', 'updatedAt'])
+        return d.keys().hasOnly(['customerId', 'serviceIds', 'date', 'time', 'staff', 'status', 'notes', 'invoiceId', 'createdAt', 'updatedAt', 'source', 'request'])
           && d.customerId is string
-          && d.serviceIds is list && d.serviceIds.size() >= 1 && d.serviceIds.size() <= 20
+          // a website booking has no services until the owner links them
+          && d.serviceIds is list && (d.serviceIds.size() >= 1 || d.get('source', '') == 'website') && d.serviceIds.size() <= 20
           && isDate(d.date)
           && d.time is string && d.time.matches('^[0-9]{2}:[0-9]{2}$')
           && isStr(d.staff, 60) && isStr(d.notes, 500)

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { BUSINESS } from '../config/business.ts';
+import { BUSINESS, hasEmail, hasWhatsApp } from '../config/business.ts';
 import { BOOKING_SERVICES } from '../data/content.ts';
 import { SERVICE_PAGES, MAKEUP_PAGE } from '../data/services.ts';
 import { ACADEMY } from '../data/academy.ts';
 import type { ServicePageContent } from '../types/content.ts';
-import { checkName, checkPhone, enquiryChannel, type EnquiryChannel, nowHHMM, prettyDate, prettyTime, sendEnquiry, todayISO } from '../utils/enquiry.ts';
+import { checkEmail, checkName, checkPhone, enquiryChannel, type EnquiryChannel, nowHHMM, prettyDate, prettyTime, sendEnquiry, todayISO } from '../utils/enquiry.ts';
+import { BookingError, bookingsEnabled, newBookingRequestId, submitWebsiteBooking } from '../lib/publicBooking.ts';
+import { phoneKey } from '../lib/phoneKey.ts';
 import Field, { ariaFor, type FormErrors } from './forms/Field.tsx';
 import EnquiryResult from './forms/EnquiryResult.tsx';
 import Icon from './ui/Icon.tsx';
@@ -26,6 +28,7 @@ export const TREATMENTS: Record<string, string[]> = {
 interface BookingFields {
   name: string;
   phone: string;
+  email: string;
   service: string;
   treatment: string;
   date: string;
@@ -34,14 +37,18 @@ interface BookingFields {
 }
 type BookingKey = keyof BookingFields;
 
-const EMPTY: BookingFields = { name: '', phone: '', service: '', treatment: '', date: '', time: '', message: '' };
-const ORDER: BookingKey[] = ['name', 'phone', 'service', 'date', 'time'];
+const EMPTY: BookingFields = { name: '', phone: '', email: '', service: '', treatment: '', date: '', time: '', message: '' };
+const ORDER: BookingKey[] = ['name', 'phone', 'email', 'service', 'date', 'time'];
+const hasContact = () => hasWhatsApp() || hasEmail();
 const SUBJECT = `Appointment enquiry — ${BUSINESS.name}`;
 
-function validate(f: BookingFields): FormErrors<BookingKey> {
+function validate(f: BookingFields, online: boolean): FormErrors<BookingKey> {
+  const phoneError = f.phone.trim().length > 20 ? 'Please enter a shorter phone number (20 characters at most).' : checkPhone(f.phone);
   const e: FormErrors<BookingKey> = {
-    name: checkName(f.name),
-    phone: checkPhone(f.phone),
+    name: f.name.trim().length > 80 ? 'Please keep your name under 80 characters.' : checkName(f.name),
+    // online bookings are matched to a customer by mobile number, so it must be a clear mobile number
+    phone: phoneError || (online && !phoneKey(f.phone) ? 'Please enter a valid mobile number (10 digits, or with your country code).' : undefined),
+    email: f.email.trim().length > 120 ? 'Please keep the email under 120 characters.' : checkEmail(f.email),
     service: f.service ? undefined : 'Please choose a service.',
   };
   if (!f.date) e.date = 'Please choose a preferred date.';
@@ -58,6 +65,7 @@ function buildMessage(f: BookingFields, picked: PublishedService | null): string
     '',
     `Name: ${f.name.trim() || '—'}`,
     `Phone: ${f.phone.trim() || '—'}`,
+    ...(f.email.trim() ? [`Email: ${f.email.trim()}`] : []),
     `Service: ${f.service || '—'}${f.treatment ? ` — ${f.treatment}` : ''}`,
     ...(listed ? [`As listed on the website: ${listed}`] : []),
     `Preferred date: ${prettyDate(f.date) || '—'}`,
@@ -76,6 +84,14 @@ export default function BookingForm({ initialService = '', initialTreatment = ''
   const [form, setForm] = useState<BookingFields>({ ...EMPTY, service, treatment });
   const [errors, setErrors] = useState<FormErrors<BookingKey>>({});
   const [sent, setSent] = useState<{ channel: EnquiryChannel; msg: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [booked, setBooked] = useState<{ name: string; when: string } | null>(null);
+  // With Firebase connected the request is saved straight to the studio's appointments (no message to send).
+  const direct = bookingsEnabled();
+  const submitting = useRef(false); // blocks a second submit (Enter key / double tap) while one is saving
+  // one id per booking: a retry after a network error reuses it, so the booking is saved only once
+  const requestId = useRef(newBookingRequestId());
   // The treatment chosen in the home page menu: name, price and duration as published in the admin.
   const [picked, setPicked] = useState<{ status: 'none' | 'loading' | 'missing' } | { status: 'ok'; svc: PublishedService }>({ status: itemId ? 'loading' : 'none' });
   const formRef = useRef<HTMLFormElement>(null);
@@ -107,34 +123,77 @@ export default function BookingForm({ initialService = '', initialTreatment = ''
     setForm((f) => ({ ...f, [k]: v, ...(k === 'service' ? { treatment: '' } : null) }));
     if (errors[k]) setErrors((er) => ({ ...er, [k]: undefined }));
     setSent(null);
+    setSaveError('');
   };
 
-  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const er = validate(form);
+    if (submitting.current) return;
+    const er = validate(form, direct);
     setErrors(er);
     const first = ORDER.find((k) => er[k]);
     if (first) {
       formRef.current?.querySelector<HTMLElement>(`#bk-${first}`)?.focus();
       return;
     }
-    setSent({ channel: sendEnquiry(message, SUBJECT), msg: message });
+    if (!direct) {
+      setSent({ channel: sendEnquiry(message, SUBJECT), msg: message });
+      return;
+    }
+    submitting.current = true;
+    setSaving(true);
+    setSaveError('');
+    try {
+      await submitWebsiteBooking(
+        {
+          name: form.name.trim(),
+          phone: form.phone.trim(),
+          email: form.email.trim(),
+          service: form.service,
+          treatment: form.treatment,
+          date: form.date,
+          time: form.time,
+          message: form.message,
+        },
+        requestId.current,
+      );
+      setBooked({ name: form.name.trim(), when: `${prettyDate(form.date)} at ${prettyTime(form.time)}` });
+      setForm({ ...EMPTY });
+      requestId.current = newBookingRequestId(); // the next booking is a new one
+    } catch (err) {
+      console.error('[booking] could not save', err);
+      if (err instanceof BookingError) {
+        const k = err.field as BookingKey | undefined;
+        if (k && k in EMPTY) {
+          setErrors((er) => ({ ...er, [k]: err.message }));
+          formRef.current?.querySelector<HTMLElement>(`#bk-${k}`)?.focus();
+        } else setSaveError(err.message);
+        return;
+      }
+      setSaveError(`Sorry, we couldn't send your request just now. Please try again in a moment${hasContact() ? ' or contact the studio directly' : ''}.`);
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
   };
 
   const aria = (k: BookingKey) => ariaFor(errors, 'bk', k);
 
   return (
-    <div className="booking-grid">
+    <div className={direct ? 'booking-grid booking-grid--solo' : 'booking-grid'}>
       <form className="bk-form" ref={formRef} onSubmit={onSubmit} noValidate aria-labelledby="bk-form-title">
         <h2 className="bk-form-title" id="bk-form-title">Your details</h2>
         <div className="field-row">
           <Field id="bk-name" label="Full name" error={errors.name}>
             <input id="bk-name" type="text" autoComplete="name" value={form.name} onChange={set('name')} {...aria('name')} />
           </Field>
-          <Field id="bk-phone" label="Phone number" error={errors.phone}>
+          <Field id="bk-phone" label={direct ? 'Mobile number' : 'Phone number'} error={errors.phone}>
             <input id="bk-phone" type="tel" inputMode="tel" autoComplete="tel" value={form.phone} onChange={set('phone')} {...aria('phone')} />
           </Field>
         </div>
+        <Field id="bk-email" label="Email" optional error={errors.email}>
+          <input id="bk-email" type="email" inputMode="email" autoComplete="email" maxLength={120} value={form.email} onChange={set('email')} {...aria('email')} />
+        </Field>
         {picked.status === 'loading' && <p className="bk-picked bk-picked--loading" role="status">Loading your selected treatment…</p>}
         {pickedSvc && form.treatment === pickedSvc.name && (
           <div className="bk-picked" role="status">
@@ -181,20 +240,31 @@ export default function BookingForm({ initialService = '', initialTreatment = ''
         </Field>
 
         <div className="bk-submit">
-          <button className="btn btn--gold" type="submit">
-            <Icon name={channel === 'whatsapp' ? 'whatsapp' : 'arrow'} size={20} />
-            {channel === 'whatsapp' ? 'Send Enquiry on WhatsApp' : channel === 'email' ? 'Send Enquiry by Email' : 'Prepare My Enquiry'}
+          <button className="btn btn--gold" type="submit" disabled={saving}>
+            <Icon name={direct ? 'arrow' : channel === 'whatsapp' ? 'whatsapp' : 'arrow'} size={20} />
+            {direct
+              ? saving ? 'Sending…' : 'Request Appointment'
+              : channel === 'whatsapp' ? 'Send Enquiry on WhatsApp' : channel === 'email' ? 'Send Enquiry by Email' : 'Prepare My Enquiry'}
           </button>
           <p className="fine">This is a request, not a confirmed booking. The studio will reply to confirm your appointment.</p>
         </div>
 
-        {sent && <EnquiryResult channel={sent.channel} message={sent.msg} subject={SUBJECT} />}
+        {saveError && <p className="bk-error" role="alert">{saveError}</p>}
+        {booked && (
+          <div className="bk-sent" role="status">
+            <p className="mini-label">Request received</p>
+            <p className="fine">Thank you{booked.name ? `, ${booked.name}` : ''}! We&rsquo;ve received your request for {booked.when}. The studio will contact you to confirm your appointment.</p>
+          </div>
+        )}
+        {!direct && sent && <EnquiryResult channel={sent.channel} message={sent.msg} subject={SUBJECT} />}
       </form>
 
-      <aside className="preview" aria-label="Message preview">
-        <p className="mini-label">Your message preview</p>
-        <pre>{message}</pre>
-      </aside>
+      {!direct && (
+        <aside className="preview" aria-label="Message preview">
+          <p className="mini-label">Your message preview</p>
+          <pre>{message}</pre>
+        </aside>
+      )}
     </div>
   );
 }

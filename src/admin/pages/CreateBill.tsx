@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import AIcon, { type AIconName } from '../components/AIcon.tsx';
 import CustomerForm from '../components/CustomerForm.tsx';
-import BillRewards, { withoutRewardTag, withRewardTag, type AppliedReward } from '../components/BillRewards.tsx';
+import { withoutRewardTag, withRewardTag, type AppliedReward } from '../components/BillRewards.tsx';
 import { loyaltyApi } from '../api/loyalty.ts';
 import { rewardTagsIn } from '../lib/loyalty.ts';
 import { Avatar, Card, Confirm, ErrorNote, Field, PageHeader, Segmented } from '../components/ui.tsx';
 import Img from '../../components/ui/Img.tsx';
-import { api, ApiError, newIdempotencyKey, type AppointmentView, type InvoicePayload, type InvoiceView, type ServiceRow } from '../api/index.ts';
+import { api, ApiError, newIdempotencyKey, type InvoicePayload, type InvoiceView, type ServiceRow } from '../api/index.ts';
 import type { Customer, PaymentMethod, WalkIn } from '../../types/models.ts';
 import { asApiError, useAction, useAdminTitle, useApi, useDebounced } from '../hooks.ts';
 import { computeTotals, paymentStatus } from '../lib/billing.ts';
-import { PAYMENT_METHODS, PAYMENT_STATUS_LABEL, fmtLongDate, fmtTime, money, num, today } from '../lib/format.ts';
+import { PAYMENT_METHODS, PAYMENT_STATUS_LABEL, fmtLongDate, money, num, today } from '../lib/format.ts';
 
 const METHOD_ICON: Record<PaymentMethod, AIconName> = { cash: 'cash', upi: 'upi', card: 'card', other: 'more' };
 
@@ -142,11 +142,6 @@ export default function CreateBill() {
   const key = useRef(newIdempotencyKey());
   const { busy, error, setError, run } = useAction();
 
-  const nextNo = useApi(() => api.invoices.nextNumber(date), [date]);
-  const appts = useApi(
-    () => (customer ? api.appointments.list({ from: date, to: date }).then((r) => r.filter((a) => a.customerId === customer.id && !a.invoiceId && a.status !== 'cancelled')) : Promise.resolve<AppointmentView[]>([])),
-    [customer?.id, date],
-  );
 
   // Pick up a saved draft, or start from an appointment.
   useEffect(() => {
@@ -345,50 +340,6 @@ export default function CreateBill() {
           </div>
         </Card>
 
-        <Card title="Invoice Information" icon="bill">
-          <div className="ad-form-grid">
-            <Field label="Invoice Date">{(p) => <input {...p} className="ad-input" type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value || today())} />}</Field>
-            <Field label="Invoice Number" hint={draft?.number ? '' : 'Confirmed when the invoice is generated'}>
-              {(p) => <input {...p} className="ad-input" readOnly value={nextNo.data || '…'} />}
-            </Field>
-            <Field label="Appointment (Optional)" className="ad-span-2">
-              {(p) => (
-                <select {...p} className="ad-select" value={appointmentId} onChange={(e) => setAppointmentId(e.target.value)} disabled={mode !== 'existing' || !customer}>
-                  <option value="">{customer ? 'No appointment' : 'Choose a customer first'}</option>
-                  {(appts.data || []).map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {fmtTime(a.time)} - {a.services.map((s) => s.name).join(', ')} ({a.customerName})
-                    </option>
-                  ))}
-                </select>
-              )}
-            </Field>
-            <Field label="Staff (Optional)" className="ad-span-2">
-              {(p) => (
-                <select {...p} className="ad-select" value={staff} onChange={(e) => setStaff(e.target.value)}>
-                  <option value="">Not recorded</option>
-                  {(settings.data?.staff || []).map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
-                </select>
-              )}
-            </Field>
-          </div>
-        </Card>
-
-        <Card title="Quick Actions" icon="sparkle" className="ad-card--blush ad-bill-quick">
-          <div className="ad-stack">
-            <Link to="/admin/services?new=1" className="ad-qa">
-              <AIcon name="settings" size={20} /> Add New Service
-            </Link>
-            <button type="button" className="ad-qa" onClick={() => setNewCustomer(true)}>
-              <AIcon name="userPlus" size={20} /> Add New Customer
-            </button>
-            <Link to="/admin/appointments?new=1" className="ad-qa">
-              <AIcon name="calendarPlus" size={20} /> Book Appointment
-            </Link>
-          </div>
-        </Card>
       </div>
 
       <div className="ad-bill-main">
@@ -549,14 +500,6 @@ export default function CreateBill() {
               </div>
             </dl>
           </Card>
-
-          <BillRewards
-            customerId={mode === 'existing' ? customer?.id || null : null}
-            lines={items.map((l) => ({ serviceId: l.serviceId, name: l.name, qty: l.qty, price: Number(l.price) || 0 }))}
-            subtotal={totals.subtotal}
-            applied={applied}
-            onApply={applyReward}
-          />
 
           <Card title="Payment Details" icon="wallet">
             <p className="ad-label">Payment Method</p>

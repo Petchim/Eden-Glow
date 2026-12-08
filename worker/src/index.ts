@@ -14,6 +14,8 @@
    the Instagram settings): POST /loyalty/* (owner only), the customer's
    private invoice link POST /bill/view (site origins only) and the
    WhatsApp webhook /whatsapp/webhook — see loyalty/routes.ts.
+   Website bookings (site origins only, own config BOOKING_BOT_*):
+     POST /booking                   find/create the customer, save the appointment (booking/)
    Instagram redirect:
      GET  /instagram/callback        ?code&state
    Cron (wrangler.toml): every 5 minutes → engine.cronTick (incremental
@@ -25,6 +27,7 @@ import { emulatorHosts, OAUTH_CONFIG, SYNC_CONFIG, missingConfig, type Env } fro
 import { adminCors, errorResponse, HttpError, json, PUBLIC_CORS, readJson, SECURITY_HEADERS } from './http.js';
 import { localDiag, requireOwner } from './auth/ownerAuth.js';
 import { billRoute, loyaltyCron, loyaltyError, loyaltyRoute, whatsappWebhook } from './loyalty/routes.js';
+import { bookingRoute } from './booking/routes.js';
 import { createFirestoreRest } from './firestore/rest.js';
 import { botSession, type BotSession } from './firestore/botSession.js';
 import { createRestRepo } from './firestore/galleryRepo.js';
@@ -213,6 +216,13 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     }
     if (path === '/instagram/callback' && request.method === 'GET') return await callback(request, env);
     if (path === '/whatsapp/webhook') return await whatsappWebhook(request, env);
+    if (path === '/booking') {
+      const cors = adminCors(request, env.ADMIN_ORIGINS || '');
+      if (!cors) return json({ error: { code: 'forbidden-origin', message: 'Not allowed.' } }, 403);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+      if (request.method !== 'POST') throw new HttpError(405, 'method', 'Method not allowed.');
+      return await bookingRoute(request, env, cors);
+    }
     if (path === '/bill/view') {
       const cors = adminCors(request, env.ADMIN_ORIGINS || '');
       if (!cors) return json({ error: { code: 'forbidden-origin', message: 'Not allowed.' } }, 403);

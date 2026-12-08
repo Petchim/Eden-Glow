@@ -217,7 +217,14 @@ export const mockApi: AdminApi = {
     },
     async setStatus(id: string, status: AppointmentStatus) {
       const db = requireAuth();
-      return mockApi.appointments.save({ ...db.appointments.find((a) => a.id === id), id, status });
+      const a = db.appointments.find((x) => x.id === id);
+      if (!a) fail(404, 'Appointment not found.');
+      if (a.source === 'website' && (!a.customerId || !a.serviceIds.length)) {
+        a.status = status; // an unconfirmed website booking: no customer or services to re-check yet
+        save();
+        return delay(views.appointments.view(a));
+      }
+      return mockApi.appointments.save({ ...a, id, status });
     },
   },
 

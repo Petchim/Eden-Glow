@@ -11,6 +11,7 @@
    so the screens behave the same whichever one is answering.
    Functions here never write anything; each backend saves the result.
    ===================================================================== */
+import { phoneKey } from '../../lib/phoneKey.ts';
 import type {
   Appointment,
   AppointmentStatus,
@@ -247,10 +248,22 @@ export function createEngine(getDb: () => DataSnapshot) {
   const withCustomer = (inv: Invoice) => ({ ...inv, customerName: invoiceName(inv), customer: inv.customerId ? custById(inv.customerId) || null : null });
   const apptView = (a: Appointment) => {
     const c = custById(a.customerId);
+    // A booking made on the public website shows the visitor's own details until a customer is linked.
+    const r = a.request;
     return {
       ...a,
-      customerName: c?.name || 'Unknown',
-      customerPhone: c?.phone || '',
+      customerName: c?.name || r?.name || 'Unknown',
+      customerPhone: c?.phone || r?.phone || '',
+      /** True while a website booking still has no customer linked. */
+      needsCustomer: !c && a.source === 'website',
+      /** A website booking the owner hasn't confirmed yet (no customer or no services chosen). */
+      toConfirm: a.source === 'website' && (!c || !a.serviceIds.length),
+      /** What the visitor asked for, e.g. "Hair — Haircuts & styling". */
+      requested: r ? [r.service, r.treatment].filter(Boolean).join(' — ') : '',
+      /** Website bookings saved by the Worker: whether it linked an existing customer or created a new one. */
+      linkedAs: c && a.source === 'website' ? (r?.linked ?? null) : null,
+      /** The name the visitor typed, when it differs from the linked customer's name. */
+      bookedAs: c && r?.name && r.name.trim().toLowerCase() !== c.name.trim().toLowerCase() ? r.name : '',
       services: a.serviceIds.map(svcById).filter((s): s is Service => !!s).map((s) => ({ id: s.id, name: s.name, price: s.price, durationMin: s.durationMin })),
     };
   };
@@ -273,7 +286,9 @@ export function createEngine(getDb: () => DataSnapshot) {
       if (!PHONE_RE.test(phone)) errors.phone = 'Enter a valid phone number.';
       if (email && !EMAIL_RE.test(email)) errors.email = 'Enter a valid email or leave it empty.';
       const digits = phone.replace(/\D/g, '').slice(-10);
-      if (!errors.phone && getDb().customers.some((c) => c.id !== existingId && c.phone.replace(/\D/g, '').slice(-10) === digits)) {
+      const key = phoneKey(phone);
+      const samePhone = (c: Customer) => c.phone.replace(/\D/g, '').slice(-10) === digits || (!!key && (c.phoneKey || phoneKey(c.phone)) === key);
+      if (!errors.phone && getDb().customers.some((c) => c.id !== existingId && samePhone(c))) {
         errors.phone = 'A customer with this phone number already exists.';
       }
       if (Object.keys(errors).length) fail(422, 'Please check the highlighted fields.', errors);
@@ -478,6 +493,8 @@ export function createEngine(getDb: () => DataSnapshot) {
       const db = getDb();
       const T = today();
       const items: AdminNotification[] = [];
+      const web = db.appointments.filter((a) => a.source === 'website' && (!a.customerId || !a.serviceIds.length) && a.status === 'upcoming');
+      if (web.length) items.push({ id: 'n0', kind: 'appointments', text: `${web.length} website booking${web.length > 1 ? 's' : ''} to confirm`, to: '/admin/appointments?view=requests' });
       const upcoming = db.appointments.filter((a) => a.date === T && a.status === 'upcoming');
       if (upcoming.length) items.push({ id: 'n1', kind: 'appointments', text: `${upcoming.length} appointment${upcoming.length > 1 ? 's' : ''} still to come today`, to: '/admin/appointments' });
       const unpaid = issued().filter((i) => i.balance > 0);
@@ -587,8 +604,13 @@ export function createEngine(getDb: () => DataSnapshot) {
       },
       lookup(q: string) {
         const t = lower(q).trim();
+        const digits = t.replace(/\D/g, '');
         return getDb()
-          .customers.filter((c) => c.status === 'active' && (!t || [c.name, c.phone, c.email].some((v) => lower(v).includes(t))))
+          .customers.filter(
+            (c) =>
+              c.status === 'active' &&
+              (!t || [c.name, c.phone, c.email].some((v) => lower(v).includes(t)) || (digits.length >= 6 && c.phone.replace(/\D/g, '').includes(digits))),
+          )
           .slice(0, 8);
       },
     },

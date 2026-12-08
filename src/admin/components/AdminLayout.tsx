@@ -166,7 +166,10 @@ function Notifications() {
   const loc = useLocation();
   useOutside(ref, () => setOpen(false));
   useEffect(() => {
-    api.notifications().then(setItems, () => setItems([]));
+    const load = () => api.notifications().then(setItems, () => setItems([]));
+    load();
+    // a new website booking (or any change) refreshes the bell without a page reload
+    return api.onChange?.(load);
   }, [loc.pathname]);
   return (
     <div className="ad-menu" ref={ref}>

@@ -602,6 +602,7 @@
 .bk-submit { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 22px; padding-top: 4px; }
 .bk-submit .fine { flex: 1 1 220px; }
 .bk-sent { border: 1px solid var(--accent); padding: 22px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; animation: rise 0.6s var(--ease) both; }
+.bk-error { margin: 0; padding: 14px 18px; border: 1px solid var(--error); color: var(--error); font-size: 14.5px; }
 .bk-sent a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 1024px) {
   .booking-grid { grid-template-columns: minmax(0, 1fr); }

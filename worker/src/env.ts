@@ -9,6 +9,7 @@
    Rewards secrets: LOYALTY_BOT_EMAIL, LOYALTY_BOT_PASSWORD,
      WHATSAPP_ACCESS_TOKEN, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN
    Rewards vars: WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_GRAPH_VERSION
+   Website bookings secrets: BOOKING_BOT_EMAIL, BOOKING_BOT_PASSWORD
    Local development only (.dev.vars):
      FIRESTORE_EMULATOR_HOST, AUTH_EMULATOR_HOST
    ===================================================================== */
@@ -51,6 +52,9 @@ export interface Env {
   WHATSAPP_VERIFY_TOKEN?: string;
   WHATSAPP_PHONE_NUMBER_ID?: string;
   WHATSAPP_GRAPH_VERSION?: string;
+  /* Website bookings (optional until set): the Booking Bot's sign-in, both SECRETS */
+  BOOKING_BOT_EMAIL?: string;
+  BOOKING_BOT_PASSWORD?: string;
 }
 
 /** Names of required settings/secrets that are empty (never their values). */
@@ -67,6 +71,7 @@ export function emulatorHosts(env: Env): { firestore?: string; auth?: string } {
   return { firestore: ok(env.FIRESTORE_EMULATOR_HOST), auth: ok(env.AUTH_EMULATOR_HOST) };
 }
 
+export const BOOKING_CONFIG: (keyof Env)[] = ['FIREBASE_PROJECT_ID', 'FIREBASE_API_KEY', 'TOKEN_KEY', 'BOOKING_BOT_EMAIL', 'BOOKING_BOT_PASSWORD'];
 export const LOYALTY_CONFIG: (keyof Env)[] = ['FIREBASE_PROJECT_ID', 'FIREBASE_API_KEY', 'TOKEN_KEY', 'LOYALTY_BOT_EMAIL', 'LOYALTY_BOT_PASSWORD'];
 export const WHATSAPP_CONFIG: (keyof Env)[] = ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID'];
 export const WHATSAPP_WEBHOOK_CONFIG: (keyof Env)[] = ['WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN'];

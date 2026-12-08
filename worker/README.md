@@ -157,3 +157,21 @@ deploying.
   the real project or Instagram).
 - `npm run dev` runs the Worker locally (Node 22.12+); copy `.dev.vars.example` to `.dev.vars` and point it at
   the Firebase emulators.
+
+## Website bookings (POST /booking)
+
+The public booking form posts here when `VITE_WORKER_URL` is set. The Worker signs in as the
+**Booking Bot** and, by mobile number (normalised by `src/lib/phoneKey.ts`), links the booking to the
+existing customer or creates a new one, then saves the appointment, all in one atomic commit guarded
+by `customerPhones/{phoneKey}`. See `src/booking/booking.ts`.
+
+Setup (once):
+1. Firebase Console → Authentication → add a user, e.g. `booking-bot@<your-domain>`, with a long random password.
+2. Firestore → create the document `bookingBots/<that user's UID>` (any field, e.g. `note: "website bookings"`).
+3. `npx wrangler secret put BOOKING_BOT_EMAIL` and `npx wrangler secret put BOOKING_BOT_PASSWORD`.
+4. Make sure `ADMIN_ORIGINS` lists the public site's address(es) (browsers from other sites are refused).
+5. Publish the Firestore rules, deploy the Worker, and set `VITE_WORKER_URL` in Cloudflare Pages.
+
+The bot can only read one phone-index entry, create a brand-new customer for a number that has none,
+and create a linked website appointment. It cannot list or read customers or touch billing/rewards.
+At most 6 bookings per connection per hour.

@@ -456,6 +456,9 @@
 @media (min-width: 1025px) {
   .bpage .booking-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr); gap: clamp(28px, 4vw, 56px); }
 }
+@media (min-width: 1025px) {
+  .bpage .booking-grid--solo { grid-template-columns: minmax(0, 1fr); max-width: 860px; }
+}
 @media (max-width: 900px) { .bpage-head { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- contact page ---------- */

@@ -81,6 +81,8 @@ export interface AdminApi {
     me(): Promise<AdminProfile | null>;
     resetPassword(email: string): Promise<void>;
   };
+  /** Calls `listener` whenever the studio's data changes (e.g. a website booking arrives). Returns an unsubscribe. Live backend only. */
+  onChange?(listener: () => void): () => void;
   search(q: string): Promise<SearchResults>;
   notifications(): Promise<AdminNotification[]>;
   dashboard(opts?: { range?: DashboardRange }): Promise<DashboardData>;
