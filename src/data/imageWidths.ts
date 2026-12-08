@@ -2,7 +2,7 @@
    public/images/home/webp/. Re-run the script instead of editing by hand. */
 export const HOME_WEBP_WIDTHS: Record<string, number[]> = {
   'hero-beauty-in-bloom.jpg': [480, 800, 1200, 1536],
-  'signature-portrait.jpg': [480, 800, 1200, 1600],
+  'signature-studio.jpg': [480, 800, 1200, 1672],
   'service-hair.jpg': [480, 800, 1200, 1400],
   'service-skin.jpg': [480, 800, 1200],
   'service-nails.jpg': [480, 800, 1200],

@@ -44,7 +44,8 @@ export const HOME_IMAGES: Record<'hero' | 'signature' | 'booking' | 'about' | 'a
     position: '100% 30%',
     artInImage: true,
   },
-  signature: { ...local('signature-portrait.jpg'), alt: 'Smiling woman with long dark hair and a white flower tucked behind her ear', position: '50% 35%' },
+  // a wide poster with text on it: the section shows it whole, never cropped
+  signature: { ...local('signature-studio.jpg'), alt: 'Eden Glow Studio services: makeup artistry, lash styling, skin care, nail technology and hair styling, beside a woman in a black blazer standing in the studio' },
   booking: { src: home('cta-salon.jpg'), alt: 'Stylist shaping soft curls with a curling tong', position: '50% 35%' },
   // used by the About / AcademyTeaser sections (not currently on the home page)
   about: { src: u('1633681926035-ec1ac984418a', 1100), alt: 'Elegant salon interior with round mirrors and styling chairs' },

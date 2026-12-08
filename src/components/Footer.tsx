@@ -58,7 +58,10 @@ export default function Footer() {
         <div className="footer-base">
           <span>© {new Date().getFullYear()} {BUSINESS.name}. All rights reserved.</span>
           <span>Photography shown is temporary stock imagery.</span>
-          <a href="#main" className="tlink" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><span>Back to top</span></a>
+          <div className="footer-links">
+            <Link to="/admin/login" className="tlink" rel="nofollow"><span>Admin login</span></Link>
+            <a href="#main" className="tlink" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><span>Back to top</span></a>
+          </div>
         </div>
       </div>
     </footer>

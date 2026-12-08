@@ -22,7 +22,7 @@ QUALITY = 76
 
 # Only the photos the site actually uses (see src/data/images.js).
 FILES = [
-    'hero-beauty-in-bloom.jpg', 'signature-portrait.jpg',
+    'hero-beauty-in-bloom.jpg', 'signature-studio.jpg',
     'service-hair.jpg', 'service-skin.jpg', 'service-nails.jpg',
     'service-lashes.jpg', 'service-makeup.jpg', 'service-academy.jpg',
     'gallery-red-lip.jpg', 'gallery-curling.jpg', 'gallery-nails.jpg', 'gallery-glam.jpg',

@@ -1,9 +1,7 @@
-import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { BOOK_PATH, EXPERIENCE_FEATURES } from '../../data/content.ts';
 import { HOME_IMAGES as IMAGES } from '../../data/images.ts';
 import { BUSINESS } from '../../config/business.ts';
-import { useParallax } from '../../hooks/useUi.ts';
 import Img from '../ui/Img.tsx';
 import Reveal from '../ui/Reveal.tsx';
 import SectionTitle from '../ui/SectionTitle.tsx';
@@ -35,20 +33,13 @@ function StudioLink() {
 // Claims the studio has not confirmed yet (`confirmed: false`) are left out.
 const FEATURES = EXPERIENCE_FEATURES.filter((f) => f.confirmed !== false);
 
-/* The signature experience: a full-bleed portrait meeting an editorial text panel. */
+/* The signature experience: the studio poster beside an editorial text panel. */
 export default function Signature() {
-  const media = useRef<HTMLDivElement>(null);
-  useParallax(media, 0.05);
-
   return (
     <section className="xp" aria-labelledby="sig-title">
       <Reveal variant="curtain" className="xp-media">
         <div className="xp-media-in">
-          <div className="xp-parallax" ref={media}>
-            <Img {...IMAGES.signature} sizes="(max-width: 900px) 100vw, 50vw" />
-          </div>
-          <span className="xp-frame" aria-hidden="true" />
-          <p className="xp-caption" aria-hidden="true">Look good · Feel good · Be you</p>
+          <Img {...IMAGES.signature} sizes="(max-width: 1100px) 100vw, 56vw" />
         </div>
       </Reveal>
 
