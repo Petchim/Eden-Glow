@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import AIcon from '../../components/AIcon.tsx';
-import { Badge, Card, Empty, ErrorNote, Loading, SearchInput } from '../../components/ui.tsx';
+import { Badge, Card, Empty, ErrorNote, Loading, Pagination, SearchInput } from '../../components/ui.tsx';
 import { api } from '../../api/index.ts';
 import { loyaltyApi } from '../../api/loyalty.ts';
-import { useAction, useApi } from '../../hooks.ts';
+import { useAction, useApi, usePagedList } from '../../hooks.ts';
 import { fmtDateTime, money } from '../../lib/format.ts';
 import type { ServiceCoinRule } from '../../lib/loyalty.ts';
 import { RewardsHeader } from './shared.tsx';
@@ -47,6 +47,12 @@ export default function ServiceCoins() {
   const invalid = Object.values(form).some((r) => !Number.isInteger(r.coins) || r.coins < 0 || r.coins > 100000);
 
   const rows = (data?.services || []).filter((s) => !q || `${s.name} ${s.category}`.toLowerCase().includes(q.toLowerCase()));
+  // edits are kept for every service, so Save covers all pages
+  const { rows: shown, pager } = usePagedList(rows, q);
+  const badService = data?.services.find((s) => {
+    const r = form[s.id];
+    return !!r && (!Number.isInteger(r.coins) || r.coins < 0 || r.coins > 100000);
+  });
   const set = (id: string, patch: Partial<ServiceCoinRule>) => setForm((f) => ({ ...f, [id]: { ...f[id], ...patch } }));
   const suggest = () =>
     setForm((f) => {
@@ -82,6 +88,7 @@ export default function ServiceCoins() {
         }
       />
       <ErrorNote error={error || save.error} onRetry={error ? reload : undefined} />
+      {badService && <p className="ad-alert ad-alert--error">Coins for “{badService.name}” must be a whole number from 0 to 100,000 before you can save.</p>}
       {saved && !dirty && <p className="ad-alert ad-alert--ok">{saved}</p>}
       <Card
         pad={false}
@@ -113,7 +120,7 @@ export default function ServiceCoins() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((s) => {
+                {shown.map((s) => {
                   const r = form[s.id] || { coins: 0, enabled: true };
                   const bad = !Number.isInteger(r.coins) || r.coins < 0 || r.coins > 100000;
                   return (
@@ -150,6 +157,7 @@ export default function ServiceCoins() {
             </table>
           </div>
         )}
+        <Pagination {...pager} noun="services" />
       </Card>
       {data?.settings.updatedAt && <p className="ad-muted ad-mt">Last changed {fmtDateTime(data.settings.updatedAt)}. Every change is recorded in the audit log.</p>}
     </div>

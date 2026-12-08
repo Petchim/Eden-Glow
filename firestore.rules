@@ -57,7 +57,9 @@ service cloud.firestore {
     match /services/{id} {
       allow read: if resource.data.published == true || isAdmin();
       allow create, update: if isAdmin() && validService(request.resource.data);
-      allow delete: if false; // hide a service instead, so old bills keep their history
+      // owner only; bills keep their own copy of the name and price, and the admin refuses
+      // to delete a service that an open appointment still uses
+      allow delete: if isAdmin();
 
       function validService(d) {
         return d.keys().hasOnly(['name', 'category', 'price', 'durationMin', 'image', 'active', 'published', 'updatedAt'])

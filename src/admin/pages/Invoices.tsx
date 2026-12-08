@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import AIcon from '../components/AIcon.tsx';
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader, Pagination, SearchInput, Segmented, StatCard } from '../components/ui.tsx';
 import { api, isOneOf, type InvoiceListQuery, type InvoiceView } from '../api/index.ts';
-import { useAdminTitle, useApi, useDebounced } from '../hooks.ts';
+import { useAdminTitle, useApi, useClampPage, useDebounced, usePageState } from '../hooks.ts';
 import { fmtDate, money, num } from '../lib/format.ts';
 
 type StatusTab = NonNullable<InvoiceListQuery['status']>;
@@ -26,9 +26,10 @@ export default function Invoices() {
   const [q, setQ] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [page, setPage] = useState(1);
   const dq = useDebounced(q);
-  const { data, error, loading, reload } = useApi(() => api.invoices.list({ q: dq, status, from: from || undefined, to: to || undefined, page }), [dq, status, from, to, page]);
+  const { page, pageSize, setPage, setPageSize } = usePageState(`${dq}|${status}|${from}|${to}`);
+  const { data, error, loading, reload } = useApi(() => api.invoices.list({ q: dq, status, from: from || undefined, to: to || undefined, page, pageSize }), [dq, status, from, to, page, pageSize]);
+  useClampPage(data?.total, page, pageSize, setPage);
 
   const open = (i: Pick<InvoiceView, 'id' | 'status'>) => nav(i.status === 'draft' ? `/admin/invoices/new?draft=${i.id}` : `/admin/invoices/${i.id}`);
 
@@ -53,32 +54,29 @@ export default function Invoices() {
 
       <Card>
         <div className="ad-toolbar">
-          <SearchInput value={q} onChange={(v) => (setQ(v), setPage(1))} placeholder="Search invoice number or customer…" />
+          <SearchInput value={q} onChange={setQ} placeholder="Search invoice number or customer…" />
           <label className="ad-inline-field">
             <span>From</span>
-            <input className="ad-input" type="date" value={from} onChange={(e) => (setFrom(e.target.value), setPage(1))} />
+            <input className="ad-input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
           </label>
           <label className="ad-inline-field">
             <span>To</span>
-            <input className="ad-input" type="date" value={to} onChange={(e) => (setTo(e.target.value), setPage(1))} />
+            <input className="ad-input" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </label>
         </div>
         <Segmented
           label="Invoice status"
           options={TABS}
           value={status}
-          onChange={(v) => {
-            setParams(v === 'all' ? {} : { status: v });
-            setPage(1);
-          }}
+          onChange={(v) => setParams(v === 'all' ? {} : { status: v })}
         />
         <ErrorNote error={error} onRetry={reload} />
         {loading && !data ? (
           <Loading rows={6} />
-        ) : data && !data.items.length ? (
+        ) : error && !data ? null : data && !data.items.length ? (
           <Empty icon="bill" title="No invoices found" text="Try another filter, or create a new bill." />
         ) : (
-          <div className="ad-table-wrap ad-mt">
+          <div className={`ad-table-wrap ad-mt${loading ? ' is-loading' : ''}`} aria-busy={loading}>
             <table className="ad-table">
               <thead>
                 <tr>
@@ -113,7 +111,7 @@ export default function Invoices() {
             </table>
           </div>
         )}
-        {data && data.total > 0 && <Pagination page={page} pageSize={data.pageSize} total={data.total} onPage={setPage} noun="invoices" />}
+        {data && <Pagination page={data.page} pageSize={pageSize} total={data.total} onPage={setPage} onPageSize={setPageSize} busy={loading} noun="invoices" />}
       </Card>
     </div>
   );

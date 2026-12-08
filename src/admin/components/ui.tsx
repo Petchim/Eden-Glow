@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import AIcon, { type AIconName } from './AIcon.tsx';
 import { APPT_STATUS_LABEL, PAYMENT_STATUS_LABEL, initials } from '../lib/format.ts';
+import { usePagedList, type PagerState } from '../hooks.ts';
+import { PAGE_SIZES, pageCount, pageRange } from '../lib/paging.ts';
 
 interface PageHeaderProps {
   crumbs?: { label: string; to?: string }[];
@@ -332,48 +334,63 @@ export function SearchInput({ value, onChange, placeholder, label = 'Search', cl
   );
 }
 
-interface PaginationProps {
-  page: number;
-  pageSize: number;
-  total: number;
-  onPage: (page: number) => void;
+interface PaginationProps extends PagerState {
   noun?: string;
+  /** For a small list inside a card: show nothing at all until there is a second page. */
+  compact?: boolean;
 }
 
-export function Pagination({ page, pageSize, total, onPage, noun = 'items' }: PaginationProps) {
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  const from = total ? (page - 1) * pageSize + 1 : 0;
-  const to = Math.min(page * pageSize, total);
-  const list: (number | '…')[] = [];
-  for (let p = 1; p <= pages; p++) {
-    if (p === 1 || p === pages || Math.abs(p - page) <= 1) list.push(p);
-    else if (list[list.length - 1] !== '…') list.push('…');
-  }
+/** The one pager for every grid: range and total, rows per page, First / Previous / Next / Last. */
+export function Pagination({ page, pageSize, total, onPage, onPageSize, busy, noun = 'items', compact }: PaginationProps) {
+  const pages = pageCount(total, pageSize);
+  const { from, to } = pageRange(page, pageSize, total);
+  const fits = total <= PAGE_SIZES[0]; // one page at every size: nothing to control
+  if (!total || (compact && fits)) return null;
+  const button = (label: string, icon: AIconName, target: number, off: boolean) => (
+    <button type="button" onClick={() => onPage(target)} disabled={busy || off} aria-label={label} title={label}>
+      <AIcon name={icon} size={16} />
+    </button>
+  );
   return (
     <div className="ad-pager">
-      <span className="ad-muted">
-        Showing {from} to {to} of {total} {noun}
+      <span className="ad-muted" aria-live="polite">
+        Showing {from}–{to} of {total} {noun}
       </span>
-      {pages > 1 && (
-        <nav className="ad-pager-nav" aria-label="Pages">
-          <button type="button" onClick={() => onPage(page - 1)} disabled={page <= 1} aria-label="Previous page">
-            <AIcon name="chevronLeft" size={16} />
-          </button>
-          {list.map((p, i) =>
-            p === '…' ? (
-              <span key={`e${i}`} className="ad-pager-gap">…</span>
-            ) : (
-              <button type="button" key={p} onClick={() => onPage(p)} className={p === page ? 'is-active' : ''} aria-current={p === page ? 'page' : undefined}>
-                {p}
-              </button>
-            ),
-          )}
-          <button type="button" onClick={() => onPage(page + 1)} disabled={page >= pages} aria-label="Next page">
-            <AIcon name="chevronRight" size={16} />
-          </button>
-        </nav>
+      {!fits && (
+        <div className="ad-pager-controls">
+          <label className="ad-pager-size">
+            <span>Rows</span>
+            <select className="ad-select ad-select--sm" value={pageSize} disabled={busy} onChange={(e) => onPageSize(Number(e.target.value))} aria-label="Rows per page">
+              {PAGE_SIZES.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <nav className="ad-pager-nav" aria-label="Pages">
+            {button('First page', 'chevronsLeft', 1, page <= 1)}
+            {button('Previous page', 'chevronLeft', page - 1, page <= 1)}
+            <span className="ad-pager-now" aria-current="page">
+              Page {page} of {pages}
+            </span>
+            {button('Next page', 'chevronRight', page + 1, page >= pages)}
+            {button('Last page', 'chevronsRight', pages, page >= pages)}
+          </nav>
+        </div>
       )}
     </div>
+  );
+}
+
+/** A list already loaded, shown a page at a time (for lists where a hook of the screen's own would be in the way). */
+export function Paged<T>({ items, resetKey, noun, compact = true, children }: { items: T[]; resetKey?: string; noun?: string; compact?: boolean; children: (rows: T[]) => ReactNode }) {
+  const { rows, pager } = usePagedList(items, resetKey);
+  return (
+    <>
+      {children(rows)}
+      <Pagination {...pager} noun={noun} compact={compact} />
+    </>
   );
 }
 

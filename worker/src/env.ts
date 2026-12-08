@@ -23,7 +23,7 @@ export interface KVLike {
 
 export interface R2Like {
   put(key: string, value: any, options?: any): Promise<any>;
-  get(key: string): Promise<any>;
+  get(key: string, options?: any): Promise<any>;
   delete(key: string | string[]): Promise<void>;
 }
 

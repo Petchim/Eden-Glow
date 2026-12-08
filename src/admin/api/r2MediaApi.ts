@@ -81,7 +81,7 @@ function uploadFileToR2(
           // If Worker is not yet deployed or returns an error, provide clear guidance
           try {
             const errData = JSON.parse(xhr.responseText);
-            reject(new ApiError(xhr.status, errData.message || 'Cloudflare R2 upload failed.'));
+            reject(new ApiError(xhr.status, errData.error?.message || errData.message || 'Cloudflare R2 upload failed.'));
           } catch {
             reject(new ApiError(xhr.status || 502, `Cloudflare upload failed with HTTP ${xhr.status}.`));
           }
@@ -154,18 +154,13 @@ export function createR2MediaApi(guard: Guard): R2MediaAdminApi {
       const { mediaId, fileName, storageKey } = generateR2ObjectKey(validation.mediaType, file.name);
 
       // 3. Upload to Cloudflare R2
-      let publicUrl = resolveMediaPublicUrl(storageKey);
-      if (R2_CONFIG.apiBaseUrl) {
-        const uploadResult = await uploadFileToR2(file, storageKey, onProgress);
-        publicUrl = uploadResult.publicUrl;
-      } else {
-        // If worker is not yet configured, simulate progress callback
-        if (onProgress) {
-          onProgress(50);
-          await new Promise((r) => setTimeout(r, 100));
-          onProgress(100);
-        }
+      // Never save a gallery record for a file that wasn't stored: it would show as a broken image
+      // in the admin and on the website.
+      if (!R2_CONFIG.apiBaseUrl) {
+        throw new ApiError(503, 'Uploads are not set up yet: the media upload service (Cloudflare Worker with the R2 bucket) is not configured in this build, so the file could not be stored.');
       }
+      const uploadResult = await uploadFileToR2(file, storageKey, onProgress);
+      const publicUrl = uploadResult.publicUrl;
 
       // 4. Save metadata document to Firestore
       const now = new Date().toISOString();

@@ -4,7 +4,6 @@ import { Card, ErrorNote, Loading, StatCard } from '../../components/ui.tsx';
 import { loyaltyApi } from '../../api/loyalty.ts';
 import { useApi } from '../../hooks.ts';
 import { num } from '../../lib/format.ts';
-import { OPEN_STATUSES } from '../../lib/loyalty.ts';
 import { RewardsHeader } from './shared.tsx';
 import SetupStatus from './SetupStatus.tsx';
 
@@ -12,11 +11,10 @@ const since = (days: number) => new Date(Date.now() - days * 86400e3).toISOStrin
 
 export default function RewardsDashboard() {
   const { data, error, loading, reload } = useApi(async () => {
-    const [settings, members, rewards, open, recent, status] = await Promise.all([
+    const [settings, members, rewards, recent, status] = await Promise.all([
       loyaltyApi.settings.get(),
       loyaltyApi.members.list(1000),
       loyaltyApi.rewards.list(),
-      loyaltyApi.redemptions.list(OPEN_STATUSES),
       loyaltyApi.ledger.recent(since(30)),
       loyaltyApi.status().catch(() => null),
     ]);
@@ -30,8 +28,6 @@ export default function RewardsDashboard() {
       optedIn: members.filter((m) => m.whatsappOptIn).length,
       activeRewards: rewards.filter((r) => r.active).length,
       configuredServices: Object.values(settings.serviceCoins).filter((r) => r.enabled && r.coins > 0).length,
-      requested: open.filter((r) => r.status === 'REQUESTED').length,
-      held: open.filter((r) => r.status !== 'REQUESTED').length,
       earned30: sum(['EARN', 'REFERRAL_BONUS', 'ADJUST_ADD']),
       redeemed30: recent.filter((t) => t.type === 'REDEEM').reduce((n, t) => n + (t.coinsUsed || 0), 0),
       expired30: -sum(['EXPIRE']),
@@ -40,10 +36,8 @@ export default function RewardsDashboard() {
 
   const steps = data
     ? [
-        { done: !!data.status?.botConfigured, text: 'Loyalty Bot secrets set on the Worker', to: '/admin/rewards/whatsapp' },
+        { done: !!data.status?.botConfigured, text: 'Loyalty Bot secrets set on the Worker' },
         { done: data.configuredServices > 0, text: 'Coins set for your services', to: '/admin/rewards/services' },
-        { done: data.activeRewards > 0, text: 'At least one active reward', to: '/admin/rewards/catalogue' },
-        { done: !!data.status?.whatsappConfigured && data.settings.whatsapp.enabled, text: 'WhatsApp connected and switched on (optional)', to: '/admin/rewards/settings' },
       ]
     : [];
 
@@ -64,10 +58,9 @@ export default function RewardsDashboard() {
         <Loading rows={4} />
       ) : data ? (
         <>
-          <div className="ad-stats">
+          <div className="ad-stats ad-stats--3">
             <StatCard icon="users" label="Members" value={num(data.members)} foot={`${data.optedIn} opted in to WhatsApp`} to="/admin/rewards/customers" />
             <StatCard icon="sparkle" label="Coins available" value={num(data.outstanding)} foot={`${num(data.reserved)} held for rewards`} tone="gold" />
-            <StatCard icon="check" label="Need action" value={num(data.requested + data.held)} foot={`${data.requested} WhatsApp requests · ${data.held} reserved`} to="/admin/rewards/redemptions" />
             <StatCard icon="chart" label="Last 30 days" value={`+${num(data.earned30)}`} foot={`${num(data.redeemed30)} redeemed · ${num(data.expired30)} expired`} to="/admin/rewards/reports" />
           </div>
           <div className="ad-grid ad-grid--2 ad-mt">
@@ -78,12 +71,12 @@ export default function RewardsDashboard() {
                     <span>
                       <AIcon name={s.done ? 'check' : 'info'} size={15} /> {s.text}
                     </span>
-                    {!s.done && <Link to={s.to}>Set up</Link>}
+                    {!s.done && s.to && <Link to={s.to}>Set up</Link>}
                   </li>
                 ))}
               </ul>
             </Card>
-            <Card title="Programme in force" icon="settings" actions={<Link to="/admin/rewards/settings">Change</Link>}>
+            <Card title="Programme in force" icon="settings">
               <dl className="ad-kv">
                 <dt>Services earning coins</dt>
                 <dd>{data.configuredServices}</dd>

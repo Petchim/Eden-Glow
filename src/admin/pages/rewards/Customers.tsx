@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import AIcon from '../../components/AIcon.tsx';
-import { Avatar, Card, Empty, ErrorNote, Field, Loading, Modal, SearchInput, Segmented } from '../../components/ui.tsx';
+import { Avatar, Card, Empty, ErrorNote, Field, Loading, Paged, Pagination, Modal, SearchInput, Segmented } from '../../components/ui.tsx';
 import { api, type CustomerRow } from '../../api/index.ts';
 import { loyaltyApi } from '../../api/loyalty.ts';
-import { useAction, useApi, useDebounced } from '../../hooks.ts';
+import { useAction, useApi, useDebounced, useClampPage, useCursorPages, usePageState } from '../../hooks.ts';
+import { rowCursor } from '../../lib/paging.ts';
 import { fmtDate, fmtDateTime, num } from '../../lib/format.ts';
-import { affordable, LEDGER_LABEL, nextTier, REVERSIBLE, tierFor, type LedgerEntry, type Member, type Reward } from '../../lib/loyalty.ts';
+import { affordable, LEDGER_LABEL, nextTier, REVERSIBLE, tierFor, type LedgerEntry, type Redemption, type Member, type Reward } from '../../lib/loyalty.ts';
 import { RewardsHeader, signed, StatusBadge, useProgram } from './shared.tsx';
 
 function AdjustModal({ open, member, onClose, onDone }: { open: boolean; member: Member; onClose: () => void; onDone: () => void }) {
@@ -228,18 +229,116 @@ function ReferrerModal({ open, member, onClose, onDone }: { open: boolean; membe
   );
 }
 
+/** Read from Firestore a page at a time; `version` changes after a coin action, back to the newest. */
+function CustomerRedemptions({ customerId, version }: { customerId: string; version: number }) {
+  const { rows, error, loading, reload, pager } = useCursorPages({
+    resetKey: `${customerId}|${version}`,
+    fetch: (request) => loyaltyApi.redemptions.pageForCustomer(customerId, request),
+    cursorOf: (r: Redemption) => rowCursor(r.requestedAt, r.id),
+  });
+  if (error) return <ErrorNote error={error} onRetry={reload} />;
+  if (!rows.length) return null;
+  return (
+    <Card title="Redemptions" icon="check" pad={false}>
+      <div className={`ad-table-wrap${loading ? ' is-loading' : ''}`} aria-busy={loading}>
+        <table className="ad-table ad-table--tight">
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>{r.reward.name}</td>
+                <td className="ad-rw-coins">{num(r.coins)}</td>
+                <td>
+                  <StatusBadge status={r.status} />
+                </td>
+                <td className="ad-muted">{fmtDateTime(r.requestedAt)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Pagination {...pager} noun="redemptions" compact />
+    </Card>
+  );
+}
+
+function CoinHistory({ customerId, version, onReverse }: { customerId: string; version: number; onReverse: (entry: LedgerEntry) => void }) {
+  const { data, rows, error, loading, reload, pager } = useCursorPages({
+    resetKey: `${customerId}|${version}`,
+    fetch: (request) => loyaltyApi.members.ledgerPage(customerId, request),
+    cursorOf: (t: LedgerEntry) => rowCursor(t.createdAt, t.id),
+  });
+  const reversed = new Set(data?.reversed || []);
+  return (
+    <Card title="Coin history" icon="clock" pad={false}>
+      <ErrorNote error={error} onRetry={reload} />
+      {loading && !data ? (
+        <Loading rows={5} />
+      ) : error && !data ? null : !rows.length ? (
+        <Empty icon="clock" title="No coin activity yet" />
+      ) : (
+        <div className={`ad-table-wrap${loading ? ' is-loading' : ''}`} aria-busy={loading}>
+          <table className="ad-table ad-table--tight">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Activity</th>
+                <th>Coins</th>
+                <th>Balance</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((t) => (
+                <tr key={t.id}>
+                  <td className="ad-nowrap">{fmtDateTime(t.createdAt)}</td>
+                  <td className="ad-rw-wrap">
+                    {LEDGER_LABEL[t.type]}
+                    {t.invoiceNumber && (
+                      <>
+                        {' · '}
+                        <Link to={`/admin/invoices/${t.invoiceId}`}>{t.invoiceNumber}</Link>
+                      </>
+                    )}
+                    {t.rewardName && ` · ${t.rewardName}`}
+                    {t.lines?.length > 0 && <div className="ad-muted">{t.lines.filter((l) => l.qty).map((l) => `${l.name} ×${l.qty} = ${l.coins}`).join(' · ')}</div>}
+                    {t.reason && <div className="ad-muted">{t.reason}</div>}
+                    {t.type === 'EARN' && t.expiresAt && <div className="ad-muted">Expires {fmtDate(t.expiresAt)}</div>}
+                  </td>
+                  <td className={`ad-rw-coins ${t.amount > 0 ? 'ad-rw-pos' : t.amount < 0 ? 'ad-rw-neg' : ''}`}>{t.type === 'REDEEM' ? `(${num(t.coinsUsed || 0)} used)` : signed(t.amount)}</td>
+                  <td>{num(t.balanceAfter)}</td>
+                  <td>
+                    {REVERSIBLE.includes(t.type) && t.amount !== 0 && !reversed.has(t.id) && (
+                      <button type="button" className="ad-btn ad-btn--ghost ad-btn--sm" onClick={() => onReverse(t)}>
+                        Reverse
+                      </button>
+                    )}
+                    {reversed.has(t.id) && <span className="ad-muted">Reversed</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <Pagination {...pager} noun="entries" />
+    </Card>
+  );
+}
+
 function MemberDetail({ customer, onChanged }: { customer: { id: string; name: string; phone: string }; onChanged: () => void }) {
   const program = useProgram();
   const { data, error, loading, reload } = useApi(async () => {
     const member = await loyaltyApi.members.get(customer.id);
-    if (!member) return { member: null, ledger: [], lots: [], redemptions: [], rewards: await loyaltyApi.rewards.list() };
-    const [ledger, lots, redemptions, rewards] = await Promise.all([loyaltyApi.members.ledger(customer.id), loyaltyApi.members.lots(customer.id), loyaltyApi.redemptions.forCustomer(customer.id), loyaltyApi.rewards.list()]);
-    return { member, ledger, lots, redemptions, rewards };
+    if (!member) return { member: null, lots: [], rewards: await loyaltyApi.rewards.list() };
+    const [lots, rewards] = await Promise.all([loyaltyApi.members.lots(customer.id), loyaltyApi.rewards.list()]);
+    return { member, lots, rewards };
   }, [customer.id]);
   const [modal, setModal] = useState<'adjust' | 'redeem' | 'consent' | 'referrer' | null>(null);
   const [reversing, setReversing] = useState<LedgerEntry | null>(null);
   const enroll = useAction();
+  const [version, setVersion] = useState(0); // reloads the history after a coin action
   const done = () => {
+    setVersion((v) => v + 1);
     setModal(null);
     setReversing(null);
     reload();
@@ -268,7 +367,6 @@ function MemberDetail({ customer, onChanged }: { customer: { id: string; name: s
   const tiers = program.data?.tiers || [];
   const tier = tiers.length ? tierFor(m.lifetimeEarned, tiers) : null;
   const next = tiers.length ? nextTier(m.lifetimeEarned, tiers) : null;
-  const reversed = new Set(data.ledger.filter((t) => t.reversesTxId).map((t) => t.reversesTxId));
   const canAfford = affordable(data.rewards, m.balance);
   return (
     <div className="ad-stack">
@@ -333,91 +431,25 @@ function MemberDetail({ customer, onChanged }: { customer: { id: string; name: s
         </div>
       </Card>
 
-      {data.redemptions.length > 0 && (
-        <Card title="Redemptions" icon="check" pad={false} actions={<Link to="/admin/rewards/redemptions">Manage</Link>}>
-          <div className="ad-table-wrap">
-            <table className="ad-table ad-table--tight">
-              <tbody>
-                {data.redemptions.map((r) => (
-                  <tr key={r.id}>
-                    <td>{r.reward.name}</td>
-                    <td className="ad-rw-coins">{num(r.coins)}</td>
-                    <td>
-                      <StatusBadge status={r.status} />
-                    </td>
-                    <td className="ad-muted">{fmtDateTime(r.requestedAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
-
-      <Card title="Coin history" icon="clock" pad={false}>
-        {!data.ledger.length ? (
-          <Empty icon="clock" title="No coin activity yet" />
-        ) : (
-          <div className="ad-table-wrap">
-            <table className="ad-table ad-table--tight">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Activity</th>
-                  <th>Coins</th>
-                  <th>Balance</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {data.ledger.map((t) => (
-                  <tr key={t.id}>
-                    <td className="ad-nowrap">{fmtDateTime(t.createdAt)}</td>
-                    <td className="ad-rw-wrap">
-                      {LEDGER_LABEL[t.type]}
-                      {t.invoiceNumber && (
-                        <>
-                          {' · '}
-                          <Link to={`/admin/invoices/${t.invoiceId}`}>{t.invoiceNumber}</Link>
-                        </>
-                      )}
-                      {t.rewardName && ` · ${t.rewardName}`}
-                      {t.lines?.length > 0 && <div className="ad-muted">{t.lines.filter((l) => l.qty).map((l) => `${l.name} ×${l.qty} = ${l.coins}`).join(' · ')}</div>}
-                      {t.reason && <div className="ad-muted">{t.reason}</div>}
-                      {t.type === 'EARN' && t.expiresAt && <div className="ad-muted">Expires {fmtDate(t.expiresAt)}</div>}
-                    </td>
-                    <td className={`ad-rw-coins ${t.amount > 0 ? 'ad-rw-pos' : t.amount < 0 ? 'ad-rw-neg' : ''}`}>{t.type === 'REDEEM' ? `(${num(t.coinsUsed || 0)} used)` : signed(t.amount)}</td>
-                    <td>{num(t.balanceAfter)}</td>
-                    <td>
-                      {REVERSIBLE.includes(t.type) && t.amount !== 0 && !reversed.has(t.id) && (
-                        <button type="button" className="ad-btn ad-btn--ghost ad-btn--sm" onClick={() => setReversing(t)}>
-                          Reverse
-                        </button>
-                      )}
-                      {reversed.has(t.id) && <span className="ad-muted">Reversed</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+      <CustomerRedemptions customerId={m.customerId} version={version} />
+      <CoinHistory customerId={m.customerId} version={version} onReverse={setReversing} />
 
       {data.lots.some((l) => l.remaining > 0) && (
         <Card title="Coins by expiry date (used oldest first)" icon="hourglass">
-          <ul className="ad-rw-list">
-            {data.lots
-              .filter((l) => l.remaining > 0)
-              .map((l) => (
-                <li key={l.id}>
-                  <span>
-                    {num(l.remaining)} of {num(l.earned)} ({LEDGER_LABEL[l.sourceType]}, {fmtDate(l.earnedAt)})
-                  </span>
-                  <span>expires {fmtDate(l.expiresAt)}</span>
-                </li>
-              ))}
-          </ul>
+          <Paged items={data.lots.filter((l) => l.remaining > 0)} resetKey={customer.id} noun="batches">
+            {(rows) => (
+              <ul className="ad-rw-list">
+                {rows.map((l) => (
+                  <li key={l.id}>
+                    <span>
+                      {num(l.remaining)} of {num(l.earned)} ({LEDGER_LABEL[l.sourceType]}, {fmtDate(l.earnedAt)})
+                    </span>
+                    <span>expires {fmtDate(l.expiresAt)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Paged>
         </Card>
       )}
 
@@ -434,16 +466,19 @@ export default function RewardsCustomers() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState('');
   const dq = useDebounced(q);
-  const list = useApi(() => api.customers.list({ q: dq.trim(), page: 1, pageSize: 25, sort: 'recent' }), [dq]);
-  const members = useApi(() => loyaltyApi.members.list(1000), []);
-  const byId = new Map((members.data || []).map((m) => [m.customerId, m]));
+  const { page, pageSize, setPage, setPageSize } = usePageState(dq.trim());
+  const list = useApi(() => api.customers.list({ q: dq.trim(), page, pageSize, sort: 'recent' }), [dq, page, pageSize]);
+  useClampPage(list.data?.total, page, pageSize, setPage);
+  // coin balances for the customers on this page only
+  const pageIds = (list.data?.items || []).map((c) => c.id).join(',');
+  const coins = useApi(() => (pageIds ? loyaltyApi.members.balances(pageIds.split(',')) : Promise.resolve({} as Record<string, number>)), [pageIds]);
   const selectedId = params.get('id');
-  const selected: { id: string; name: string; phone: string } | null =
-    (list.data?.items as CustomerRow[] | undefined)?.find((c) => c.id === selectedId) ||
-    (selectedId && byId.get(selectedId) ? { id: selectedId, name: byId.get(selectedId)!.name, phone: byId.get(selectedId)!.phone } : null) ||
-    null;
-  const selectedFallback = useApi(() => (selectedId && !selected ? api.customers.get(selectedId).then((c) => ({ id: selectedId, name: c.name, phone: c.phone })) : Promise.resolve(null)), [selectedId, !!selected]);
-  const current = selected || selectedFallback.data;
+  // keep the open customer while paging or searching away from their row
+  const [chosen, setChosen] = useState<{ id: string; name: string; phone: string } | null>(null);
+  const onPage: { id: string; name: string; phone: string } | null = (list.data?.items as CustomerRow[] | undefined)?.find((c) => c.id === selectedId) || null;
+  const known = onPage || (chosen?.id === selectedId ? chosen : null);
+  const fetched = useApi(() => (selectedId && !known ? api.customers.get(selectedId).then((c) => ({ id: selectedId, name: c.name, phone: c.phone })) : Promise.resolve(null)), [selectedId, !!known]);
+  const current = known || (fetched.data?.id === selectedId ? fetched.data : null);
 
   return (
     <div className="ad-page">
@@ -456,32 +491,30 @@ export default function RewardsCustomers() {
           ) : !list.data?.items.length ? (
             <Empty icon="users" title="No customers found" />
           ) : (
-            <div className="ad-table-wrap">
+            <div className={`ad-table-wrap${list.loading ? ' is-loading' : ''}`} aria-busy={list.loading}>
               <table className="ad-table ad-table--tight">
                 <tbody>
-                  {(list.data.items as CustomerRow[]).map((c) => {
-                    const m = byId.get(c.id);
-                    return (
-                      <tr key={c.id} className={`ad-row--link ${c.id === selectedId ? 'is-active' : ''}`} onClick={() => setParams({ id: c.id })}>
-                        <td>
-                          <span className="ad-person">
-                            <Avatar name={c.name} size={30} />
-                            <span>
-                              <strong>{c.name}</strong>
-                              <div className="ad-muted">{c.phone}</div>
-                            </span>
+                  {(list.data.items as CustomerRow[]).map((c) => (
+                    <tr key={c.id} className={`ad-row--link ${c.id === selectedId ? 'is-active' : ''}`} onClick={() => (setChosen({ id: c.id, name: c.name, phone: c.phone }), setParams({ id: c.id }))}>
+                      <td>
+                        <span className="ad-person">
+                          <Avatar name={c.name} size={30} />
+                          <span>
+                            <strong>{c.name}</strong>
+                            <div className="ad-muted">{c.phone}</div>
                           </span>
-                        </td>
-                        <td className="ad-rw-coins">{m ? `${num(m.balance)}` : <span className="ad-muted">—</span>}</td>
-                      </tr>
-                    );
-                  })}
+                        </span>
+                      </td>
+                      <td className="ad-rw-coins">{coins.data && c.id in coins.data ? num(coins.data[c.id]) : <span className="ad-muted">—</span>}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           )}
+          {list.data && <Pagination page={list.data.page} pageSize={pageSize} total={list.data.total} onPage={setPage} onPageSize={setPageSize} busy={list.loading} noun="customers" />}
         </Card>
-        <div>{current ? <MemberDetail key={current.id} customer={current} onChanged={members.reload} /> : <Empty icon="user" title="Choose a customer" text="Their coin balance and history appear here." />}</div>
+        <div>{current ? <MemberDetail key={current.id} customer={current} onChanged={coins.reload} /> : <Empty icon="user" title="Choose a customer" text="Their coin balance and history appear here." />}</div>
       </div>
     </div>
   );

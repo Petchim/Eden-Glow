@@ -1,10 +1,10 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import AIcon from '../components/AIcon.tsx';
-import { Card, Confirm, Empty, ErrorNote, Field, Loading, Modal, PageHeader, StatCard } from '../components/ui.tsx';
+import { Card, Confirm, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Pagination, StatCard } from '../components/ui.tsx';
 import { Donut } from '../charts/Charts.tsx';
-import { api, type ExpenseInput, type FieldErrors } from '../api/index.ts';
+import { api, expenseCursor, type ExpenseInput, type FieldErrors } from '../api/index.ts';
 import type { Expense } from '../../types/models.ts';
-import { useAction, useAdminTitle, useApi } from '../hooks.ts';
+import { useAction, useAdminTitle, useApi, useCursorPages } from '../hooks.ts';
 import { PAYMENT_METHODS, fmtDate, methodLabel, money, num, today } from '../lib/format.ts';
 
 interface ExpenseFormProps {
@@ -92,13 +92,17 @@ export default function Expenses() {
   const [edit, setEdit] = useState<Partial<Expense> | null>(null);
   const [del, setDel] = useState<Expense | null>(null);
   const settings = useApi(() => api.settings.get(), []);
-  const { data, error, loading, reload } = useApi(() => api.expenses.list({ from, to, category: cat }), [from, to, cat]);
+  // read from Firestore a page at a time; totals and the chart come from server aggregates
+  const { data, rows, error, loading, reload, first, pager } = useCursorPages({
+    resetKey: `${from}|${to}|${cat}`,
+    fetch: ({ pageSize, cursor }) => api.expenses.page({ from, to, category: cat, pageSize, cursor }),
+    cursorOf: (e: Expense) => expenseCursor(e),
+  });
   const remove = useAction();
   const categories = settings.data?.expenseCategories || [];
-  const total = (data || []).reduce((t, e) => t + e.amount, 0);
-  const byCat = Object.entries((data || []).reduce<Record<string, number>>((m, e) => ({ ...m, [e.category]: (m[e.category] || 0) + e.amount }), {}))
-    .map(([label, value]) => ({ label, value }))
-    .sort((a, b) => b.value - a.value);
+  const count = data?.count || 0;
+  const total = data?.total || 0;
+  const byCat = data?.byCategory || [];
 
   return (
     <div className="ad-page">
@@ -134,10 +138,11 @@ export default function Expenses() {
           <ErrorNote error={error || remove.error} onRetry={reload} />
           {loading && !data ? (
             <Loading rows={6} />
-          ) : !data?.length ? (
+          ) : error && !rows.length ? null : !rows.length ? (
             <Empty icon="wallet" title="No expenses in this period" />
           ) : (
-            <div className="ad-table-wrap">
+            <>
+              <div className={`ad-table-wrap${loading ? ' is-loading' : ''}`} aria-busy={loading}>
               <table className="ad-table">
                 <thead>
                   <tr>
@@ -150,7 +155,7 @@ export default function Expenses() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.map((e) => (
+                  {rows.map((e) => (
                     <tr key={e.id}>
                       <td className="ad-nowrap">{fmtDate(e.date)}</td>
                       <td>{e.category}</td>
@@ -169,18 +174,25 @@ export default function Expenses() {
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+              <Pagination {...pager} noun="expenses" />
+            </>
           )}
         </Card>
         <div className="ad-stack-lg">
-          <StatCard icon="wallet" label="Total in period" value={money(total)} foot={`${data?.length || 0} entries`} />
+          <StatCard icon="wallet" label="Total in period" value={money(total)} foot={`${count} ${count === 1 ? 'entry' : 'entries'}`} />
           <Card title="By Category">
             <Donut items={byCat} centerValue={money(total)} centerLabel="Total" size={160} thickness={28} />
           </Card>
         </div>
       </div>
 
-      <ExpenseForm open={!!edit} expense={edit?.id ? edit : null} categories={categories} onClose={() => setEdit(null)} onSaved={() => (setEdit(null), reload())} />
+      <ExpenseForm open={!!edit} expense={edit?.id ? edit : null} categories={categories} onClose={() => setEdit(null)} onSaved={() => {
+          const added = !edit?.id;
+          setEdit(null);
+          if (added && pager.page > 1) first(); // a new expense is shown from page 1
+          else reload();
+        }} />
       <Confirm
         open={!!del}
         title="Delete this expense?"

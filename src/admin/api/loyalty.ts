@@ -11,10 +11,12 @@
    Demo mode (VITE_ADMIN_DEMO=true): rewards need the real backend, so
    every call explains that instead of inventing data.
    ===================================================================== */
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, where, type DocumentData, type QueryConstraint } from 'firebase/firestore';
+import { collection, doc, documentId, getCountFromServer, getDoc, getDocs, limit, orderBy, query, where, type DocumentData, type QueryConstraint } from 'firebase/firestore';
 import { firebase } from '../../lib/firebase.ts';
 import { workerUrl } from '../../lib/firebaseConfig.ts';
 import { ApiError } from './engine.ts';
+import { pageConstraints } from './firestorePaging.ts';
+import type { PageRequest } from '../lib/paging.ts';
 import { USING_MOCK } from './index.ts';
 import { adminGuard } from './firestoreApi.ts';
 import {
@@ -102,6 +104,14 @@ const one = async <T>(name: string, id: string): Promise<T | null> => {
   const s = await getDoc(doc(db(), name, id));
   return s.exists() ? ({ id: s.id, ...s.data() } as T) : null;
 };
+/** Firestore allows 30 values in one `in` filter. */
+const chunks = <T>(list: T[], size = 30): T[][] => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+/** One page of a customer's records, newest first, with the total for the pager. */
+async function customerPage<T>(name: string, sortField: string, customerId: string, request: PageRequest): Promise<{ items: T[]; count: number }> {
+  const mine = where('customerId', '==', customerId);
+  const [items, total] = await Promise.all([rows<T>(name, mine, ...pageConstraints(sortField, 'desc', request)), getCountFromServer(query(collection(db(), name), mine))]);
+  return { items, count: total.data().count };
+}
 const key = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 export async function readProgram(): Promise<LoyaltySettings> {
@@ -165,7 +175,21 @@ export const loyaltyApi = {
     get: guard((customerId: string) => one<Member>('loyaltyCustomers', customerId)),
     list: guard(async (max: number = 500) => rows<Member>('loyaltyCustomers', orderBy('lastActivityAt', 'desc'), limit(max))),
     enroll: guard((customerId: string, opts: { whatsappOptIn?: boolean; consentNote?: string; referrerId?: string | null } = {}) => worker<Member>('/loyalty/customers/enroll', { customerId, ...opts })),
-    ledger: guard(async (customerId: string, max: number = 200) => (await rows<LedgerEntry>('loyaltyTransactions', where('customerId', '==', customerId), limit(max))).sort((a, b) => b.createdAt.localeCompare(a.createdAt))),
+    /** The latest entries (newest first). */
+    ledger: guard(async (customerId: string, max: number = 200) => rows<LedgerEntry>('loyaltyTransactions', where('customerId', '==', customerId), orderBy('createdAt', 'desc'), limit(max))),
+    /** One page of the coin history, plus which rows on it were reversed (the reversal may be on another page). */
+    ledgerPage: guard(async (customerId: string, request: PageRequest) => {
+      const page = await customerPage<LedgerEntry>('loyaltyTransactions', 'createdAt', customerId, request);
+      const ids = page.items.filter((t) => t.amount !== 0).map((t) => t.id);
+      const reversals = await Promise.all(chunks(ids).map((c) => rows<LedgerEntry>('loyaltyTransactions', where('reversesTxId', 'in', c))));
+      return { ...page, reversed: reversals.flat().map((t) => t.reversesTxId as string) };
+    }),
+    /** Coin balance for each id (0 = no rewards account yet): one query per 30 customers, not one read each. */
+    balances: guard(async (customerIds: string[]) => {
+      const found = await Promise.all(chunks(customerIds).map((c) => rows<Member>('loyaltyCustomers', where(documentId(), 'in', c))));
+      const balance = new Map(found.flat().map((m) => [m.customerId, m.balance]));
+      return Object.fromEntries(customerIds.map((id) => [id, balance.get(id) ?? 0])) as Record<string, number>;
+    }),
     lots: guard(async (customerId: string) => (await rows<Lot>('loyaltyLots', where('customerId', '==', customerId), limit(300))).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))),
     adjust: guard((customerId: string, amount: number, reason: string, requestId: string) => worker<{ txId: string; balance: number }>('/loyalty/coins/adjust', { customerId, amount, reason, requestId })),
   },
@@ -189,6 +213,7 @@ export const loyaltyApi = {
   redemptions: {
     list: guard(async (statuses: RedemptionStatus[], max: number = 200) => (await rows<Redemption>('loyaltyRedemptions', where('status', 'in', statuses), limit(max))).sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))),
     forCustomer: guard(async (customerId: string) => (await rows<Redemption>('loyaltyRedemptions', where('customerId', '==', customerId), limit(200))).sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))),
+    pageForCustomer: guard((customerId: string, request: PageRequest) => customerPage<Redemption>('loyaltyRedemptions', 'requestedAt', customerId, request)),
     get: guard((id: string) => one<Redemption>('loyaltyRedemptions', id)),
     create: guard((customerId: string, rewardId: string, requestId: string, note = '') => worker<Redemption>('/loyalty/redemptions/create', { customerId, rewardId, requestId, note })),
     act: guard((id: string, action: RedemptionAction, opts: { invoiceId?: string | null; note?: string } = {}) => worker<Redemption>('/loyalty/redemptions/action', { id, action, ...opts })),

@@ -30,11 +30,18 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  count,
   deleteDoc,
   deleteField,
   doc,
+  getAggregateFromServer,
   getDoc,
+  getDocs,
   onSnapshot,
+  query,
+  sum,
+  where,
+  type QueryConstraint,
   runTransaction,
   serverTimestamp,
   setDoc,
@@ -79,12 +86,16 @@ import {
   type AppointmentInput,
   type CustomerInput,
   type ExpenseInput,
+  type ExpensePage,
+  type ExpensePageQuery,
   type InvoicePayload,
   type PaymentInput,
   type ServiceFields,
   type ServiceInput,
   type SettingsInput,
 } from './engine.ts';
+import { clampPageSize } from '../lib/paging.ts';
+import { pageConstraints } from './firestorePaging.ts';
 
 export { ApiError };
 
@@ -117,6 +128,7 @@ function toApiError(e: unknown): ApiError {
     unavailable: [503, 'Can’t reach the server. Check the internet connection and try again.'],
     'deadline-exceeded': [503, 'The server took too long to answer. Please try again.'],
     'not-found': [404, 'That record no longer exists.'],
+    'failed-precondition': [503, 'This list needs a database index that isn’t ready yet. Deploy firestore.indexes.json (firebase deploy --only firestore:indexes) and try again in a few minutes.'],
     aborted: [409, 'This record was changed at the same moment. Please try again.'],
     'resource-exhausted': [429, 'Too many requests right now. Please wait a moment and try again.'],
     'auth/invalid-credential': [401, 'Incorrect email or password.'],
@@ -250,6 +262,34 @@ function startSync(): Promise<void> {
     );
   });
   return current.ready;
+}
+
+/* ---------- expenses: server-side pages ---------- */
+/**
+ * One page of expenses straight from Firestore (newest first: date, then id), plus count / sum
+ * aggregates for the whole filter, so the screen never downloads every expense.
+ * Indexes (firestore.indexes.json): (category, date DESC) for the page; (date, amount) and
+ * (category, date, amount) for the sum aggregates — sum() needs the summed field in the index.
+ */
+async function expensePage({ from, to, category = 'all', pageSize, cursor = {} }: ExpensePageQuery = {}): Promise<ExpensePage> {
+  const col = collection(firebase().db, 'expenses');
+  const filter = (cat: string): QueryConstraint[] => [
+    ...(cat !== 'all' ? [where('category', '==', cat)] : []),
+    ...(from ? [where('date', '>=', from)] : []),
+    ...(to ? [where('date', '<=', to)] : []),
+  ];
+  const totalsOf = (cat: string) => getAggregateFromServer(query(col, ...filter(cat)), { n: count(), amount: sum('amount') }).then((r) => r.data());
+  // per-category sums: one aggregate per category in Settings; anything filed under a category since
+  // removed from Settings is shown as "Other categories", so the chart still adds up to the total
+  const cats = category === 'all' ? [...new Set(getDb().settings.expenseCategories || [])] : [];
+  const [snap, all, ...perCat] = await Promise.all([getDocs(query(col, ...filter(category), ...pageConstraints('date', 'desc', { pageSize: clampPageSize(pageSize), cursor }))), totalsOf(category), ...cats.map(totalsOf)]);
+
+  const total = round2(all.amount || 0);
+  const byCategory =
+    category === 'all' ? cats.map((label, i) => ({ label, value: round2(perCat[i].amount || 0) })).filter((c) => c.value > 0) : total > 0 ? [{ label: category, value: total }] : [];
+  const rest = round2(total - byCategory.reduce((t, c) => t + c.value, 0));
+  if (rest > 0) byCategory.push({ label: 'Other categories', value: rest });
+  return { items: snap.docs.map((d) => fromDoc<Expense>(d)), count: all.n, total, byCategory: byCategory.sort((a, b) => b.value - a.value) };
 }
 
 /* ---------- auth ---------- */
@@ -467,6 +507,19 @@ export const firestoreApi: AdminApi = {
       put('services', r.id, data);
       return cached('services', r.id, 'Service not found.');
     }),
+    remove: call(async (id: string) => {
+      cached('services', id, 'Service not found.');
+      const open = [...cache.appointments.values()].filter((a) => !a.invoiceId && a.status !== 'cancelled' && (a.serviceIds || []).includes(id)).length;
+      if (open)
+        fail(
+          409,
+          `This service is booked in ${open} open appointment${open > 1 ? 's' : ''}. Change or cancel ${open > 1 ? 'them' : 'it'} first, or set the service to Hidden instead.`,
+        );
+      await deleteDoc(ref('services', id));
+      cache.services.delete(id);
+      version += 1;
+      return true;
+    }),
     /** Add the website's treatments that are not in the list yet. Existing services are never changed. */
     importMenu: call(async (items: MenuItem[]) => {
       const have = new Set([...cache.services.values()].map((s) => s.name.toLowerCase()));
@@ -656,6 +709,7 @@ export const firestoreApi: AdminApi = {
   /* ---------- expenses ---------- */
   expenses: {
     list: call(views.expenses.list),
+    page: call(expensePage),
     save: call(async (input: ExpenseInput) => {
       const data = validate.expense(input);
       if (input.id) cached('expenses', input.id, 'Expense not found.');

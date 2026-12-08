@@ -181,8 +181,12 @@ describe('the owner', () => {
     await assertFails(updateDoc(doc(owner(), 'customers', 'c1'), { isAdmin: true }));
     await assertFails(updateDoc(doc(owner(), 'services', 'pub'), { updatedAt: new Date(0) }));
   });
-  it('cannot delete services, customers or the owner record', async () => {
-    await assertFails(deleteDoc(doc(owner(), 'services', 'priv')));
+  it('can delete a service; nobody else can', async () => {
+    await assertFails(deleteDoc(doc(visitor(), 'services', 'priv')));
+    await assertFails(deleteDoc(doc(stranger(), 'services', 'priv')));
+    await assertSucceeds(deleteDoc(doc(owner(), 'services', 'priv')));
+  });
+  it('cannot delete customers or the owner record', async () => {
     await assertFails(deleteDoc(doc(owner(), 'customers', 'c1')));
     await assertFails(deleteDoc(doc(owner(), 'admins', OWNER)));
   });

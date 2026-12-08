@@ -14,6 +14,7 @@ import { BUSINESS } from '../config/business.ts';
 import { listPublishedR2Media, listPublishedVideos } from '../lib/publicGallery.ts';
 import type { GalleryVideo } from '../types/video.ts';
 import type { R2MediaItem } from '../types/media.ts';
+import { mediaSrc } from '../config/media.ts';
 import type { GalleryImage } from '../types/content.ts';
 
 type GalleryTab = 'images' | 'videos';
@@ -118,8 +119,8 @@ export default function Gallery() {
       .map((m) => ({
         cat: m.category || 'Hair',
         caption: m.title || m.originalFileName,
-        src: m.publicUrl,
-        full: m.publicUrl,
+        src: mediaSrc(m),
+        full: mediaSrc(m),
         ratio: 'p',
       }));
     return [...uploadedImages, ...GALLERY_IMAGES];
@@ -242,7 +243,7 @@ export default function Gallery() {
                       <div className="gpage-r2-video-wrap">
                         <video
                           className="gpage-r2-video-player"
-                          src={vid.publicUrl}
+                          src={mediaSrc(vid)}
                           controls
                           playsInline
                           preload="metadata"

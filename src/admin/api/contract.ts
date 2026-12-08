@@ -19,6 +19,8 @@ import type {
   DashboardRange,
   ExpenseInput,
   ExpenseListQuery,
+  ExpensePage,
+  ExpensePageQuery,
   InvoiceListQuery,
   InvoicePayload,
   PaymentInput,
@@ -38,6 +40,8 @@ export type {
   DashboardRange,
   ExpenseInput,
   ExpenseListQuery,
+  ExpensePage,
+  ExpensePageQuery,
   FieldErrors,
   InvoiceLineInput,
   InvoiceListQuery,
@@ -98,6 +102,11 @@ export interface AdminApi {
     save(input: ServiceInput): Promise<Service>;
     /** Adds the website's treatments that are not in the list yet. */
     importMenu(items: MenuItem[]): Promise<{ added: number; skipped: number }>;
+    /**
+     * Deletes a service for good. Refused (409) while an appointment that is not billed or
+     * cancelled still uses it. Bills keep their own copy of the name and price, so they are unaffected.
+     */
+    remove(id: string): Promise<boolean>;
   };
   appointments: {
     list(query?: AppointmentListQuery): Promise<AppointmentView[]>;
@@ -116,6 +125,8 @@ export interface AdminApi {
   };
   expenses: {
     list(query?: ExpenseListQuery): Promise<Expense[]>;
+    /** One page of expenses (newest first) with totals for the whole filter, read from the server. */
+    page(query?: ExpensePageQuery): Promise<ExpensePage>;
     save(input: ExpenseInput): Promise<Expense>;
     remove(id: string): Promise<boolean>;
   };

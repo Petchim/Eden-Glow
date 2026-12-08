@@ -1,12 +1,12 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import AIcon from '../components/AIcon.tsx';
-import { Badge, Card, Empty, ErrorNote, Field, Loading, Modal, PageHeader, SearchInput } from '../components/ui.tsx';
+import { Badge, Card, Confirm, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Pagination, SearchInput } from '../components/ui.tsx';
 import Img from '../../components/ui/Img.tsx';
 import { api, type FieldErrors, type ServiceInput, type ServiceRow } from '../api/index.ts';
 import type { Service } from '../../types/models.ts';
 import { loyaltyApi } from '../api/loyalty.ts';
-import { asApiError, useAction, useAdminTitle, useApi, useDebounced } from '../hooks.ts';
+import { asApiError, useAction, useAdminTitle, useApi, useDebounced, usePagedList } from '../hooks.ts';
 import { money, num } from '../lib/format.ts';
 import type { ServiceCoinRule } from '../lib/loyalty.ts';
 import { websiteMenu } from '../lib/websiteMenu.ts';
@@ -157,9 +157,21 @@ export default function Services() {
   const settings = useApi(() => api.settings.get(), []);
   const { data, error, loading, reload } = useApi(() => api.services.list({ q: dq, category: cat, includeInactive: true }), [dq, cat]);
   const categories = settings.data?.serviceCategories || [];
+  // The whole menu is already in memory (billing and appointments use it), so pages are cut here.
+  const { rows: shown, pager } = usePagedList(data || [], `${dq}|${cat}`);
   const program = useApi(() => (loyaltyApi.available ? loyaltyApi.settings.get().catch(() => null) : Promise.resolve(null)), []);
   const coinRules = program.data ? program.data.serviceCoins : null;
   const importer = useAction();
+  const remover = useAction();
+  const [removing, setRemoving] = useState<ServiceRow | null>(null);
+  const removeService = async () => {
+    if (!removing) return;
+    const r = await remover.run(() => api.services.remove(removing.id));
+    if (r) {
+      setRemoving(null);
+      reload();
+    }
+  };
   const [imported, setImported] = useState<{ added: number; skipped: number } | null>(null);
   const importMenu = async () => {
     const r = await importer.run(() => api.services.importMenu(websiteMenu()));
@@ -202,7 +214,7 @@ export default function Services() {
         )}
         {loading && !data ? (
           <Loading rows={6} />
-        ) : !data?.length ? (
+        ) : error && !data ? null : !data?.length ? (
           <Empty
             title="No services found"
             text={!dq && cat === 'all' ? 'Add services one by one, or start from the treatments listed on the website (names only: you enter the prices).' : undefined}
@@ -216,8 +228,9 @@ export default function Services() {
             }
           />
         ) : (
+          <>
           <div className="ad-svc-manage">
-            {data.map((s) => (
+            {shown.map((s) => (
               <div key={s.id} className={`ad-svc-card ${s.active ? '' : 'is-off'}`}>
                 <Img src={s.image} alt="" className="ad-svc-card-img" />
                 <div className="ad-svc-card-body">
@@ -239,13 +252,33 @@ export default function Services() {
                     <button type="button" className="ad-icon-btn" onClick={() => setEdit(s)} aria-label={`Edit ${s.name}`}>
                       <AIcon name="edit" size={17} />
                     </button>
+                    <button type="button" className="ad-icon-btn" onClick={() => (remover.setError(null), setRemoving(s))} aria-label={`Delete ${s.name}`} title="Delete service">
+                      <AIcon name="trash" size={17} />
+                    </button>
                   </span>
                 </div>
               </div>
             ))}
           </div>
+          <Pagination {...pager} noun="services" />
+          </>
         )}
       </Card>
+      <Confirm
+        open={!!removing}
+        title="Delete service?"
+        text={
+          <>
+            <b>{removing?.name}</b> will be removed from billing, appointments and the website. Saved bills keep it as billed. This cannot be undone. To keep it for later, set it to Hidden instead.
+            {remover.error && <span className="ad-alert ad-alert--error ad-mt-s" style={{ display: 'block' }}>{remover.error.message}</span>}
+          </>
+        }
+        confirmLabel={remover.busy ? 'Deleting…' : 'Delete'}
+        danger
+        busy={remover.busy}
+        onClose={() => setRemoving(null)}
+        onConfirm={removeService}
+      />
       <ServiceForm
         open={!!edit}
         service={edit?.id ? edit : null}

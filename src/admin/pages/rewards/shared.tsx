@@ -10,14 +10,7 @@ export const TABS: { to: string; label: string; icon: AIconName }[] = [
   { to: '/admin/rewards', label: 'Dashboard', icon: 'home' },
   { to: '/admin/rewards/customers', label: 'Customer Coins', icon: 'users' },
   { to: '/admin/rewards/services', label: 'Service Coins', icon: 'scissors' },
-  { to: '/admin/rewards/catalogue', label: 'Reward Catalogue', icon: 'sparkle' },
-  { to: '/admin/rewards/redemptions', label: 'Redemptions', icon: 'check' },
-  { to: '/admin/rewards/referrals', label: 'Referrals', icon: 'userPlus' },
-  { to: '/admin/rewards/expiry', label: 'Expiry', icon: 'hourglass' },
-  { to: '/admin/rewards/whatsapp', label: 'WhatsApp Log', icon: 'phone' },
   { to: '/admin/rewards/reports', label: 'Reports', icon: 'chart' },
-  { to: '/admin/rewards/audit', label: 'Audit Log', icon: 'shield' },
-  { to: '/admin/rewards/settings', label: 'Programme Settings', icon: 'settings' },
 ];
 
 export function RewardsHeader({ title, sub, actions }: { title: string; sub?: ReactNode; actions?: ReactNode }) {

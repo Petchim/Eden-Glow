@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import AIcon from '../components/AIcon.tsx';
-import { Badge, Card, Empty, ErrorNote, Loading, PageHeader, StatCard, Trend, ViewAll } from '../components/ui.tsx';
+import { Badge, Card, Empty, ErrorNote, Loading, Paged, PageHeader, StatCard, Trend, ViewAll } from '../components/ui.tsx';
 import { BarChart, Donut, SERIES, topN } from '../charts/Charts.tsx';
 import { api, oneOf, type ReportQuery } from '../api/index.ts';
 import { useAdminTitle, useApi } from '../hooks.ts';
@@ -311,6 +311,8 @@ export default function Reports() {
           </div>
         </Card>
         <Card title="Transactions Summary">
+          <Paged items={r?.transactions || []} resetKey={`${from}|${to}`} noun="transactions" compact={false}>
+            {(rows) => (
           <div className="ad-table-wrap">
             <table className="ad-table ad-table--tight">
               <thead>
@@ -322,8 +324,8 @@ export default function Reports() {
                 </tr>
               </thead>
               <tbody>
-                {r?.transactions.slice(0, 6).map((t, i) => (
-                  <tr key={i}>
+                {rows.map((t, i) => (
+                  <tr key={`${t.at}-${i}`}>
                     <td className="ad-nowrap">{fmtDate(t.date)}</td>
                     <td>
                       <Badge status={t.type}>{t.type}</Badge>
@@ -338,6 +340,8 @@ export default function Reports() {
               </tbody>
             </table>
           </div>
+            )}
+          </Paged>
         </Card>
       </div>
     </div>

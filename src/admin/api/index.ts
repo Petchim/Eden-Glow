@@ -34,7 +34,7 @@
    sends the admin back to the login screen.
    ===================================================================== */
 import type { AdminApi } from './contract.ts';
-import { ApiError, isOneOf, oneOf } from './engine.ts';
+import { ApiError, expenseCursor, isOneOf, oneOf } from './engine.ts';
 import { firestoreApi } from './firestoreApi.ts';
 import { mockApi } from '../mock/mockApi.ts';
 import { DEMO_ADMIN } from '../mock/seed.ts';
@@ -43,7 +43,7 @@ import { DEMO_ADMIN } from '../mock/seed.ts';
 export const USING_MOCK = import.meta.env.VITE_ADMIN_DEMO === 'true';
 
 export const api: AdminApi = USING_MOCK ? mockApi : firestoreApi;
-export { ApiError, isOneOf, oneOf };
+export { ApiError, expenseCursor, isOneOf, oneOf };
 export type * from './contract.ts';
 
 /** Demo sign-in shown on the login screen while the mock is in use. */

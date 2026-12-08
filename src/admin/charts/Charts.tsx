@@ -3,7 +3,8 @@ import { money, moneyShort, pct } from '../lib/format.ts';
 
 /* Small dependency-free SVG charts drawn at the container's real pixel width, so text never
    stretches. Colours come from the admin palette (burgundy → rose → blush). */
-export const SERIES = ['#7a1830', '#c25e74', '#e29aa8', '#f2c9cf', '#b98a8f', '#ead9da'];
+// distinct on the pale ring (#f6e3e2): brand burgundy/rose plus gold and muted tones
+export const SERIES = ['#7a1830', '#c25e74', '#c9973f', '#e29aa8', '#8a5a63', '#5f7f86'];
 
 function useWidth(): [RefObject<HTMLDivElement>, number] {
   const ref = useRef<HTMLDivElement>(null);
@@ -160,6 +161,9 @@ interface DonutProps {
   legendValue?: 'pct' | 'money';
 }
 
+/** Share as a percentage; a non-zero share under 1% reads "<1%" rather than "0%". */
+const sharePct = (value: number, total: number) => (!total ? '0%' : value > 0 && (value / total) * 100 < 1 ? '<1%' : pct((value / total) * 100));
+
 /** Ring chart with legend. items: [{ label, value }] */
 export function Donut({ items, centerLabel, centerValue, size = 170, thickness = 30, legendValue = 'pct' }: DonutProps) {
   const total = items.reduce((s, i) => s + i.value, 0);
@@ -172,7 +176,8 @@ export function Donut({ items, centerLabel, centerValue, size = 170, thickness =
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#f6e3e2" strokeWidth={thickness} />
         {total > 0 &&
           items.map((it, k) => {
-            const len = (it.value / total) * c;
+            // a tiny non-zero share still gets a visible sliver
+            const len = it.value > 0 ? Math.max((it.value / total) * c, 4) : 0;
             const el = (
               <circle
                 key={it.label}
@@ -204,10 +209,10 @@ export function Donut({ items, centerLabel, centerValue, size = 170, thickness =
           <li key={it.label}>
             <i style={{ background: it.color || SERIES[k % SERIES.length] }} />
             <span>{it.label}</span>
-            <b>{legendValue === 'money' ? money(it.value) : total ? pct((it.value / total) * 100) : '0%'}</b>
+            <b>{legendValue === 'money' ? money(it.value) : sharePct(it.value, total)}</b>
           </li>
         ))}
-        {!items.length && <li className="ad-muted">No data for this period</li>}
+        {!items.length && <li className="ad-muted ad-legend-empty">No data for this period</li>}
       </ul>
     </div>
   );

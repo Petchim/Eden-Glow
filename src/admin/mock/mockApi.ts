@@ -185,6 +185,15 @@ export const mockApi: AdminApi = {
       save();
       return delay(svc);
     },
+    async remove(id: string) {
+      const db = requireAuth();
+      if (!db.services.some((s) => s.id === id)) fail(404, 'Service not found.');
+      const open = db.appointments.filter((a) => !a.invoiceId && a.status !== 'cancelled' && (a.serviceIds || []).includes(id)).length;
+      if (open) fail(409, `This service is booked in ${open} open appointment${open > 1 ? 's' : ''}. Change or cancel ${open > 1 ? 'them' : 'it'} first, or set the service to Hidden instead.`);
+      db.services = db.services.filter((s) => s.id !== id);
+      save();
+      return delay(true);
+    },
     async importMenu(items: MenuItem[]) {
       const db = requireAuth();
       const have = new Set(db.services.map((s) => s.name.toLowerCase()));
@@ -313,6 +322,7 @@ export const mockApi: AdminApi = {
   /* ---------- expenses ---------- */
   expenses: {
     list: read(views.expenses.list, 80),
+    page: read(views.expenses.page, 80),
     async save(input: ExpenseInput) {
       const db = requireAuth();
       const data = validate.expense(input);

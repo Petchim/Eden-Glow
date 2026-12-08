@@ -1,15 +1,84 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import AIcon from '../components/AIcon.tsx';
-import { Avatar, Card, Empty, ErrorNote, Field, Loading, Modal, PageHeader, SearchInput, Segmented } from '../components/ui.tsx';
-import { api, isOneOf, oneOf, type AppointmentInput, type AppointmentView, type FieldErrors } from '../api/index.ts';
+import { Avatar, Card, Empty, ErrorNote, Field, Loading, Pagination, Modal, PageHeader, SearchInput, Segmented } from '../components/ui.tsx';
+import { api, isOneOf, oneOf, type AppointmentInput, type AppointmentView, type FieldErrors, type ServiceRow } from '../api/index.ts';
 import type { AppointmentStatus, Customer } from '../../types/models.ts';
-import { useAction, useAdminTitle, useApi, useDebounced } from '../hooks.ts';
+import { useAction, useAdminTitle, useApi, useDebounced, usePagedList } from '../hooks.ts';
 import WhatsAppSend from '../components/WhatsAppSend.tsx';
 import { APPT_STATUS_LABEL, addDays, fmtDate, fmtLongDate, fmtTime, money, parseDate, today } from '../lib/format.ts';
 
 // The label map lists every status, in display order.
 const STATUSES = Object.keys(APPT_STATUS_LABEL) as AppointmentStatus[];
+
+interface ServicePickerProps {
+  inputProps: { id: string; 'aria-invalid': boolean; 'aria-describedby'?: string };
+  services: ServiceRow[];
+  selected: string[];
+  chosen: ServiceRow[];
+  onToggle: (id: string) => void;
+}
+
+/** Search + category tabs + a compact, scrollable list; the picked services sit on top as removable tags. */
+function ServicePicker({ inputProps, services, selected, chosen, onToggle }: ServicePickerProps) {
+  const [sq, setSq] = useState('');
+  const [cat, setCat] = useState('all');
+  const cats = [...new Set(services.map((s) => s.category).filter(Boolean))];
+  const needle = sq.trim().toLowerCase();
+  const shown = services.filter((s) => (cat === 'all' || s.category === cat) && (!needle || s.name.toLowerCase().includes(needle)));
+  const groups = cats.filter((c) => cat === 'all' || c === cat).map((c) => [c, shown.filter((s) => s.category === c)] as const).filter(([, list]) => list.length);
+  const loose = shown.filter((s) => !s.category);
+
+  const row = (s: ServiceRow) => {
+    const on = selected.includes(s.id);
+    return (
+      <li key={s.id}>
+        <label className={`ad-svc-opt ${on ? 'is-on' : ''}`}>
+          <input type="checkbox" checked={on} onChange={() => onToggle(s.id)} />
+          <span className="ad-svc-opt-name">{s.name}</span>
+          <span className="ad-svc-opt-meta">{s.durationMin ? `${s.durationMin} mins` : ''}</span>
+          <span className="ad-svc-opt-price">{(s.price ?? 0) > 0 ? money(s.price) : '—'}</span>
+        </label>
+      </li>
+    );
+  };
+
+  return (
+    <div className="ad-svc-pick">
+      {chosen.length > 0 && (
+        <div className="ad-svc-picked" aria-label="Selected services">
+          {chosen.map((s) => (
+            <span key={s.id} className="ad-svc-tag">
+              {s.name}
+              <button type="button" onClick={() => onToggle(s.id)} aria-label={`Remove ${s.name}`}>
+                <AIcon name="close" size={14} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="ad-svc-pick-bar">
+        <input {...inputProps} className="ad-input" type="search" placeholder="Search services…" value={sq} onChange={(e) => setSq(e.target.value)} />
+        <select className="ad-select" value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Service category">
+          <option value="all">All categories</option>
+          {cats.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+      </div>
+      <div className="ad-svc-list" role="group" aria-label="Services">
+        {!shown.length && <p className="ad-muted ad-svc-empty">No service matches “{sq}”.</p>}
+        {groups.map(([c, list]) => (
+          <div key={c}>
+            <p className="ad-svc-group">{c}</p>
+            <ul>{list.map(row)}</ul>
+          </div>
+        ))}
+        {loose.length > 0 && <ul>{loose.map(row)}</ul>}
+      </div>
+    </div>
+  );
+}
 
 interface ApptFormProps {
   open: boolean;
@@ -139,15 +208,7 @@ function ApptForm({ open, appt, defaultDate, onClose, onSaved }: ApptFormProps) 
           {(p) => <input {...p} className="ad-input" type="time" step="900" value={form.time || ''} onChange={(e) => setForm({ ...form, time: e.target.value })} />}
         </Field>
         <Field label="Services" required error={fe.serviceIds} className="ad-span-2" hint={chosen.length ? `${chosen.reduce((t, s) => t + (s.durationMin ?? 0), 0)} mins · ${money(chosen.reduce((t, s) => t + (s.price ?? 0), 0))}` : ''}>
-          {() => (
-            <div className="ad-chips" role="group" aria-label="Services">
-              {(services.data || []).map((s) => (
-                <button type="button" key={s.id} className={`ad-chip ${form.serviceIds?.includes(s.id) ? 'is-on' : ''}`} aria-pressed={!!form.serviceIds?.includes(s.id)} onClick={() => toggle(s.id)}>
-                  {s.name}
-                </button>
-              ))}
-            </div>
-          )}
+          {(p) => <ServicePicker inputProps={p} services={services.data || []} selected={form.serviceIds ?? []} onToggle={toggle} chosen={chosen} />}
         </Field>
         <Field label="Staff (optional)">
           {(p) => (
@@ -202,7 +263,9 @@ export default function Appointments() {
     if (r && data) setData(data.map((x) => (x.id === a.id ? r : x)));
   };
 
-  const groups = (data || []).reduce<Record<string, AppointmentView[]>>((g, a) => {
+  // the day's (or fortnight's) list is shown a page at a time; the counts above cover all of it
+  const { rows, pager } = usePagedList(data || [], `${view}|${date}|${status}|${dq}`);
+  const groups = rows.reduce<Record<string, AppointmentView[]>>((g, a) => {
     (g[a.date] ||= []).push(a);
     return g;
   }, {});
@@ -275,7 +338,7 @@ export default function Appointments() {
         <ErrorNote error={error || statusAction.error} onRetry={reload} />
         {loading && !data ? (
           <Loading rows={6} />
-        ) : !data?.length ? (
+        ) : error && !data ? null : !data?.length ? (
           <Empty icon="calendar" title={view === 'requests' ? 'No website requests' : 'No appointments'} text={view === 'requests' ? 'New bookings from the website will appear here.' : 'Book one with “New Appointment”.'} />
         ) : (
           Object.entries(groups).map(([d, list]) => (
@@ -364,6 +427,7 @@ export default function Appointments() {
             </div>
           ))
         )}
+        {!!data?.length && <Pagination {...pager} noun="appointments" />}
       </Card>
 
       <ApptForm

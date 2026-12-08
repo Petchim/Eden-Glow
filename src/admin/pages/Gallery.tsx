@@ -12,15 +12,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import AIcon, { type AIconName } from '../components/AIcon.tsx';
-import { Badge, Confirm, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Segmented, StatCard } from '../components/ui.tsx';
+import { Badge, Confirm, Empty, ErrorNote, Field, Loading, Modal, PageHeader, Segmented, StatCard, Pagination } from '../components/ui.tsx';
 import ReelPreview from '../../components/ReelPreview.tsx';
 import { api, type ApiError } from '../api/index.ts';
 import type { GalleryMediaRow, InstagramStatus, MetricsRefresh } from '../api/galleryTypes.ts';
 import type { MediaPublishStatus, MediaType, R2MediaItem } from '../../types/media.ts';
 import type { GalleryVideo, VideoStatus } from '../../types/video.ts';
 import { parseInstagramUrl } from '../../utils/instagram.ts';
-import { validateMediaFile } from '../../config/media.ts';
-import { asApiError, useAction, useAdminTitle } from '../hooks.ts';
+import { mediaSrc, validateMediaFile } from '../../config/media.ts';
+import { asApiError, useAction, useAdminTitle, usePagedList } from '../hooks.ts';
 import { useAuth } from '../auth.tsx';
 import { fmtDateTime } from '../lib/format.ts';
 import { filterR2, filterReels, mergeRefreshes, metricsNotice, r2Stats, reelStats, type ReelTypeFilter, type StatusFilter, type TypeFilter } from '../lib/galleryView.ts';
@@ -166,6 +166,7 @@ export default function GalleryAdmin() {
   const mStats = useMemo(() => r2Stats(mediaItems), [mediaItems]);
   const shownMedia = useMemo(() => filterR2(mediaItems, { type: mType, status: mStatus, q: mQuery }), [mediaItems, mType, mStatus, mQuery]);
   const mFiltered = mType !== 'ALL' || mStatus !== 'ALL' || !!mQuery.trim();
+  const mediaPages = usePagedList(shownMedia, `${mType}|${mStatus}|${mQuery.trim()}`);
 
   const toggleMedia = async (item: R2MediaItem) => {
     const next: MediaPublishStatus = item.status === 'PUBLISHED' ? 'HIDDEN' : 'PUBLISHED';
@@ -200,6 +201,7 @@ export default function GalleryAdmin() {
   const vStats = useMemo(() => reelStats(videos, synced), [videos, synced]);
   const shownReels = useMemo(() => filterReels(videos, synced, { type: vType, status: vStatus, q: vQuery }), [videos, synced, vType, vStatus, vQuery]);
   const vFiltered = vType !== 'ALL' || vStatus !== 'ALL' || !!vQuery.trim();
+  const reelPages = usePagedList(shownReels, `${vType}|${vStatus}|${vQuery.trim()}`);
   const igUser = igStatus?.connected && igStatus.username ? igStatus.username : null;
 
   const toggleVideo = async (item: GalleryVideo) => {
@@ -338,9 +340,9 @@ export default function GalleryAdmin() {
             </div>
           ) : (
             <>
-              {mFiltered && <p className="ad-muted ad-gm-count">Showing {shownMedia.length} of {mStats.total}</p>}
+              {mFiltered && <p className="ad-muted ad-gm-count">{shownMedia.length} of {mStats.total} match these filters</p>}
               <div className="ad-gm-grid">
-                {shownMedia.map((item) => {
+                {mediaPages.rows.map((item) => {
                   const isBusy = busyId === item.id;
                   const isPublished = item.status === 'PUBLISHED';
                   const name = item.title || item.originalFileName;
@@ -349,10 +351,10 @@ export default function GalleryAdmin() {
                     <article key={item.id} className="ad-gm-card">
                       <button type="button" className="ad-gm-thumb" onClick={() => setViewingMedia(item)} aria-label={`Preview ${name}`}>
                         {item.mediaType === 'IMAGE' ? (
-                          <img src={item.publicUrl} alt="" loading="lazy" decoding="async" />
+                          <img src={mediaSrc(item)} alt="" loading="lazy" decoding="async" />
                         ) : (
                           <>
-                            <video src={item.publicUrl} poster={item.thumbnailUrl} preload="metadata" muted playsInline />
+                            <video src={mediaSrc(item)} poster={item.thumbnailUrl} preload="metadata" muted playsInline />
                             <span className="ad-gm-play" aria-hidden="true">
                               <AIcon name="play" size={22} />
                             </span>
@@ -384,6 +386,7 @@ export default function GalleryAdmin() {
                   );
                 })}
               </div>
+              <Pagination {...mediaPages.pager} noun="items" />
             </>
           )}
         </section>
@@ -423,9 +426,9 @@ export default function GalleryAdmin() {
             </div>
           ) : (
             <>
-              {vFiltered && <p className="ad-muted ad-gm-count">Showing {shownReels.length} of {vStats.total}</p>}
+              {vFiltered && <p className="ad-muted ad-gm-count">{shownReels.length} of {vStats.total} match these filters</p>}
               <div className="ad-gm-grid ad-gm-grid--reels">
-                {shownReels.map((item) => {
+                {reelPages.rows.map((item) => {
                   const isBusy = busyId === item.id;
                   const isPublished = item.status === 'PUBLISHED';
                   const row = synced[item.shortcode];
@@ -464,6 +467,7 @@ export default function GalleryAdmin() {
                   );
                 })}
               </div>
+              <Pagination {...reelPages.pager} noun="posts" />
             </>
           )}
         </section>
@@ -496,9 +500,9 @@ export default function GalleryAdmin() {
         <Modal open title={viewingMedia.title || viewingMedia.originalFileName} onClose={() => setViewingMedia(null)} wide>
           <div className="ad-gm-viewer">
             {viewingMedia.mediaType === 'IMAGE' ? (
-              <img src={viewingMedia.publicUrl} alt={viewingMedia.title || viewingMedia.originalFileName} />
+              <img src={mediaSrc(viewingMedia)} alt={viewingMedia.title || viewingMedia.originalFileName} />
             ) : (
-              <video src={viewingMedia.publicUrl} controls autoPlay playsInline />
+              <video src={mediaSrc(viewingMedia)} controls autoPlay playsInline />
             )}
           </div>
           <dl className="ad-kv ad-mt">

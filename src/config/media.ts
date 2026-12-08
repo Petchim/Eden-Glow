@@ -8,11 +8,17 @@
 
 import type { MediaType } from '../types/media.ts';
 
+// the same Cloudflare Worker as Rewards/Instagram unless a separate one is named
+const MEDIA_API_URL = (import.meta.env.VITE_MEDIA_API_URL || import.meta.env.VITE_INSTAGRAM_API_URL || import.meta.env.VITE_WORKER_URL || '').trim().replace(/\/+$/, '');
+
+/** The old built-in default domain. It was never connected to the bucket, so files saved with it don't load. */
+const LEGACY_MEDIA_BASE = 'https://media.edenglowstudio.com';
+
 export const R2_CONFIG = {
   bucketName: 'eden-glow-media',
-  // Preferred custom domain; fallbacks to window.location.origin or relative path if unconfigured
-  publicBaseUrl: import.meta.env.VITE_MEDIA_BASE_URL || 'https://media.edenglowstudio.com',
-  apiBaseUrl: import.meta.env.VITE_MEDIA_API_URL || import.meta.env.VITE_INSTAGRAM_API_URL || '',
+  // A custom domain / r2.dev address connected to the bucket if one is set; otherwise the Worker serves the files (GET /media/<key>).
+  publicBaseUrl: (import.meta.env.VITE_MEDIA_BASE_URL || '').trim().replace(/\/+$/, '') || (MEDIA_API_URL ? `${MEDIA_API_URL}/media` : LEGACY_MEDIA_BASE),
+  apiBaseUrl: MEDIA_API_URL,
 };
 
 export const MEDIA_LIMITS = {
@@ -103,4 +109,12 @@ export function resolveMediaPublicUrl(storageKey: string, baseUrl = R2_CONFIG.pu
   const cleanBase = baseUrl.replace(/\/+$/, '');
   const cleanKey = storageKey.replace(/^\/+/, '');
   return `${cleanBase}/${cleanKey}`;
+}
+
+/** Address to show a gallery file from. Records saved with the old unconnected domain are re-pointed at the current delivery address. */
+export function mediaSrc(item: { publicUrl: string; storageKey?: string }): string {
+  if (item.storageKey && item.publicUrl.startsWith(`${LEGACY_MEDIA_BASE}/`) && R2_CONFIG.publicBaseUrl !== LEGACY_MEDIA_BASE) {
+    return resolveMediaPublicUrl(item.storageKey);
+  }
+  return item.publicUrl;
 }

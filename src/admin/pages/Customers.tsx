@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import AIcon, { type AIconName } from '../components/AIcon.tsx';
 import CustomerForm from '../components/CustomerForm.tsx';
-import { Avatar, Badge, Card, Empty, ErrorNote, Loading, PageHeader, Pagination, SearchInput, StatCard } from '../components/ui.tsx';
+import { Avatar, Badge, Card, Empty, ErrorNote, Loading, Paged, PageHeader, Pagination, SearchInput, StatCard } from '../components/ui.tsx';
 import { api, oneOf, type AppointmentView, type CustomerListQuery } from '../api/index.ts';
 import type { Customer } from '../../types/models.ts';
-import { useAction, useAdminTitle, useApi, useDebounced } from '../hooks.ts';
+import { useAction, useAdminTitle, useApi, useClampPage, useDebounced, usePageState } from '../hooks.ts';
 import { fmtDate, fmtTime, money, num } from '../lib/format.ts';
 import { loyaltyApi } from '../api/loyalty.ts';
 import WhatsAppSend from '../components/WhatsAppSend.tsx';
@@ -154,20 +154,24 @@ function Detail({ id, version }: { id: string; version: number }) {
       {tab === 'Appointments' && <ApptList list={c.appointments} />}
       {tab === 'Invoices' &&
         (c.invoices.length ? (
-          <ul className="ad-list">
-            {c.invoices.map((i) => (
-              <li key={i.id}>
-                <Link to={i.status === 'draft' ? `/admin/invoices/new?draft=${i.id}` : `/admin/invoices/${i.id}`} className="ad-row ad-row--link">
-                  <span className="ad-row-main">
-                    <b>{i.number || 'Draft'}</b>
-                    <small>{fmtDate(i.date)}</small>
-                  </span>
-                  <span className="ad-row-amt">{money(i.total)}</span>
-                  <Badge status={i.status === 'draft' ? 'draft' : i.paymentStatus} />
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <Paged items={c.invoices} resetKey={id} noun="invoices">
+            {(rows) => (
+              <ul className="ad-list">
+                {rows.map((i) => (
+                  <li key={i.id}>
+                    <Link to={i.status === 'draft' ? `/admin/invoices/new?draft=${i.id}` : `/admin/invoices/${i.id}`} className="ad-row ad-row--link">
+                      <span className="ad-row-main">
+                        <b>{i.number || 'Draft'}</b>
+                        <small>{fmtDate(i.date)}</small>
+                      </span>
+                      <span className="ad-row-amt">{money(i.total)}</span>
+                      <Badge status={i.status === 'draft' ? 'draft' : i.paymentStatus} />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Paged>
         ) : (
           <Empty icon="bill" title="No invoices yet" />
         ))}
@@ -206,20 +210,24 @@ function Detail({ id, version }: { id: string; version: number }) {
 function ApptList({ list }: { list: AppointmentView[] }) {
   if (!list.length) return <Empty icon="calendar" title="No appointments yet" />;
   return (
-    <ul className="ad-list">
-      {list.map((a) => (
-        <li key={a.id} className="ad-row ad-row--compact">
-          <span className="ad-row-date">
-            {fmtDate(a.date)}
-            <small>{fmtTime(a.time)}</small>
-          </span>
-          <span className="ad-row-main">
-            <small className="ad-ink">{a.services.map((s) => s.name).join(', ')}</small>
-          </span>
-          <Badge status={a.status} />
-        </li>
-      ))}
-    </ul>
+    <Paged items={list} noun="appointments">
+      {(rows) => (
+        <ul className="ad-list">
+          {rows.map((a) => (
+            <li key={a.id} className="ad-row ad-row--compact">
+              <span className="ad-row-date">
+                {fmtDate(a.date)}
+                <small>{fmtTime(a.time)}</small>
+              </span>
+              <span className="ad-row-main">
+                <small className="ad-ink">{a.services.map((s) => s.name).join(', ')}</small>
+              </span>
+              <Badge status={a.status} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Paged>
   );
 }
 
@@ -231,11 +239,20 @@ export default function Customers() {
   const [segment, setSegment] = useState<Segment>('all');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [sort, setSort] = useState<Sort>('recent');
-  const [page, setPage] = useState(1);
   const [form, setForm] = useState<Partial<Customer> | null>(params.get('new') ? {} : null);
   const [version, setVersion] = useState(0);
   const dq = useDebounced(q);
-  const { data, error, loading, reload } = useApi(() => api.customers.list({ q: dq, segment, status, sort, page }), [dq, segment, status, sort, page, version]);
+  const { page, pageSize, setPage, setPageSize } = usePageState(`${dq}|${segment}|${status}|${sort}`);
+  const { data, error, loading, reload } = useApi(() => api.customers.list({ q: dq, segment, status, sort, page, pageSize }), [dq, segment, status, sort, page, pageSize, version]);
+  useClampPage(data?.total, page, pageSize, setPage);
+  // Reward coin balance for the customers on this page (no member yet = 0 coins).
+  const pageIds = (data?.items || []).map((c) => c.id).join(',');
+  const coins = useApi(async () => {
+    if (!pageIds) return {} as Record<string, number>;
+    const ids = pageIds.split(',');
+    // a failed read shows "—"
+    return loyaltyApi.members.balances(ids).catch(() => ({}) as Record<string, number>);
+  }, [pageIds]);
 
   // Open the first customer when nothing is selected (desktop panel), like the design.
   const current = selected || (typeof window !== 'undefined' && window.innerWidth > 1100 ? data?.items[0]?.id : null);
@@ -266,14 +283,14 @@ export default function Customers() {
       <div className="ad-cust-layout">
         <Card title="Customer List" icon="users" className="ad-cust-list">
           <div className="ad-toolbar">
-            <SearchInput value={q} onChange={(v) => (setQ(v), setPage(1))} placeholder="Search by name, phone number, or email…" />
-            <select className="ad-select" value={segment} onChange={(e) => (setSegment(oneOf(SEGMENTS, e.target.value, 'all')), setPage(1))} aria-label="Customer group">
+            <SearchInput value={q} onChange={setQ} placeholder="Search by name, phone number, or email…" />
+            <select className="ad-select" value={segment} onChange={(e) => setSegment(oneOf(SEGMENTS, e.target.value, 'all'))} aria-label="Customer group">
               <option value="all">All Customers</option>
               <option value="new">New this month</option>
               <option value="repeat">Repeat customers</option>
               <option value="never">No visits yet</option>
             </select>
-            <select className="ad-select" value={status} onChange={(e) => (setStatus(oneOf(STATUS_FILTERS, e.target.value, 'all')), setPage(1))} aria-label="Status">
+            <select className="ad-select" value={status} onChange={(e) => setStatus(oneOf(STATUS_FILTERS, e.target.value, 'all'))} aria-label="Status">
               <option value="all">All Status</option>
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
@@ -288,10 +305,10 @@ export default function Customers() {
           <ErrorNote error={error} onRetry={reload} />
           {loading && !data ? (
             <Loading rows={8} />
-          ) : data && !data.items.length ? (
+          ) : error && !data ? null : data && !data.items.length ? (
             <Empty icon="users" title="No customers found" />
           ) : (
-            <div className="ad-table-wrap">
+            <div className={`ad-table-wrap${loading ? ' is-loading' : ''}`} aria-busy={loading}>
               <table className="ad-table">
                 <thead>
                   <tr>
@@ -301,6 +318,7 @@ export default function Customers() {
                     <th className="ad-hide-md">Email</th>
                     <th className="ctr">Total Visits</th>
                     <th className="num">Total Spent</th>
+                    <th className="num">Coins</th>
                     <th>Last Visit</th>
                     <th>Status</th>
                     <th className="ctr">Action</th>
@@ -309,7 +327,7 @@ export default function Customers() {
                 <tbody>
                   {data?.items.map((c, i) => (
                     <tr key={c.id} className={`is-clickable ${current === c.id ? 'is-selected' : ''}`} onClick={() => select(c.id)}>
-                      <td>{(page - 1) * data.pageSize + i + 1}</td>
+                      <td>{(data.page - 1) * data.pageSize + i + 1}</td>
                       <td>
                         <span className="ad-person">
                           <Avatar name={c.name} size={34} />
@@ -320,6 +338,7 @@ export default function Customers() {
                       <td className="ad-hide-md ad-ellipsis">{c.email || '—'}</td>
                       <td className="ctr">{c.totalVisits}</td>
                       <td className="num">₹{num(c.totalSpent)}</td>
+                      <td className="num ad-nowrap">{coins.data && c.id in coins.data ? num(coins.data[c.id]) : '—'}</td>
                       <td className="ad-nowrap">{c.lastVisit ? fmtDate(c.lastVisit) : '—'}</td>
                       <td>
                         <Badge status={c.status}>{c.status === 'active' ? 'Active' : 'Inactive'}</Badge>
@@ -338,7 +357,7 @@ export default function Customers() {
               </table>
             </div>
           )}
-          {data && <Pagination page={page} pageSize={data.pageSize} total={data.total} onPage={setPage} noun="customers" />}
+          {data && <Pagination page={data.page} pageSize={pageSize} total={data.total} onPage={setPage} onPageSize={setPageSize} busy={loading} noun="customers" />}
         </Card>
 
         {current && (

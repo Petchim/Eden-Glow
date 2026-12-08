@@ -12,6 +12,7 @@
    Functions here never write anything; each backend saves the result.
    ===================================================================== */
 import { phoneKey } from '../../lib/phoneKey.ts';
+import { clampPageSize, rowCursor, type PageCursor } from '../lib/paging.ts';
 import type {
   Appointment,
   AppointmentStatus,
@@ -169,6 +170,19 @@ export interface ExpenseListQuery {
   to?: string;
   category?: string;
 }
+export interface ExpensePageQuery extends ExpenseListQuery {
+  pageSize?: number;
+  cursor?: PageCursor;
+}
+export interface ExpensePage {
+  items: Expense[];
+  /** Totals for the whole filter, not just this page. */
+  count: number;
+  total: number;
+  byCategory: { label: string; value: number }[];
+}
+/** The cursor for one expense: its sort position (date, then id, both newest first). */
+export const expenseCursor = (e: Pick<Expense, 'date' | 'id'>) => rowCursor(e.date, e.id);
 export interface ReportQuery {
   from: string;
   to: string;
@@ -205,6 +219,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
 
 const sum = <T>(arr: T[], f: (x: T) => number) => arr.reduce((s, x) => s + f(x), 0);
 const change = (cur: number, prev: number) => (prev ? ((cur - prev) / prev) * 100 : null);
+const round2 = (n: number) => Math.round(n * 100) / 100;
 const inRange = (d: string, from?: string, to?: string) => (!from || d >= from) && (!to || d <= to);
 // payment timestamps are ISO (UTC); compare by the local calendar day
 const localDay = (isoStr: string) => toISODate(new Date(isoStr));
@@ -673,6 +688,30 @@ export function createEngine(getDb: () => DataSnapshot) {
         return getDb()
           .expenses.filter((e) => inRange(e.date, from, to) && (category === 'all' || e.category === category))
           .sort((a, b) => b.date.localeCompare(a.date));
+      },
+      /** One page plus totals for the whole filter (the in-memory version of the Firestore query). */
+      page({ cursor = {}, pageSize, ...filter }: ExpensePageQuery = {}): ExpensePage {
+        const size = clampPageSize(pageSize);
+        const key = expenseCursor;
+        const rows = getDb()
+          .expenses.filter((e) => inRange(e.date, filter.from, filter.to) && (!filter.category || filter.category === 'all' || e.category === filter.category))
+          .sort((a, b) => key(b).localeCompare(key(a)));
+        let items: Expense[];
+        if (cursor.after) {
+          items = rows.filter((e) => key(e) < cursor.after!).slice(0, size);
+        } else if (cursor.before) {
+          items = rows.filter((e) => key(e) > cursor.before!).slice(-size);
+        } else if (cursor.last) {
+          items = rows.slice(-clampPageSize(cursor.last));
+        } else items = rows.slice(0, size);
+        const cats = new Map<string, number>();
+        for (const e of rows) cats.set(e.category, round2((cats.get(e.category) || 0) + e.amount));
+        return {
+          items,
+          count: rows.length,
+          total: round2(rows.reduce((t, e) => t + e.amount, 0)),
+          byCategory: [...cats].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value),
+        };
       },
     },
 

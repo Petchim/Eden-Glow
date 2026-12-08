@@ -4,6 +4,7 @@
    Public:
      GET  /gallery.json              front: total, page ids in order, featured posts
      GET  /gallery/page/<id>         one page of published posts (≈50)
+     GET  /media/gallery/<images|videos>/<file>  an uploaded gallery file from R2 (Range ok)
    Owner only (Firebase ID token + admins/{uid}; CORS: ADMIN_ORIGINS):
      POST /instagram/connect         → Instagram approval URL
      POST /instagram/disconnect
@@ -200,6 +201,36 @@ async function ownerRoute(request: Request, env: Env, path: string, cors: Record
   throw new HttpError(404, 'not-found', 'Not found.');
 }
 
+const MEDIA_KEY = /^gallery\/(images|videos)\/[A-Za-z0-9_.-]+$/;
+
+/** Public read of an uploaded gallery file (images and videos, with Range for video seeking). */
+async function serveMedia(request: Request, env: Env, storageKey: string): Promise<Response> {
+  const headers = new Headers({ ...PUBLIC_CORS, 'Accept-Ranges': 'bytes' });
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+  if (request.method !== 'GET' && request.method !== 'HEAD') throw new HttpError(405, 'method', 'Method not allowed.');
+  if (!MEDIA_KEY.test(storageKey)) throw new HttpError(404, 'not-found', 'Not found.');
+  if (!env.MEDIA_BUCKET) throw new HttpError(503, 'not-configured', 'Cloudflare R2 MEDIA_BUCKET binding is not configured.');
+  const hasRange = request.headers.has('Range');
+  const object = await env.MEDIA_BUCKET.get(storageKey, hasRange ? { range: request.headers } : undefined);
+  if (!object) throw new HttpError(404, 'not-found', 'Not found.');
+  object.writeHttpMetadata?.(headers);
+  if (object.httpEtag) headers.set('ETag', object.httpEtag);
+  headers.set('Cache-Control', 'public, max-age=31536000, immutable'); // keys are unique per upload
+  headers.set('X-Content-Type-Options', 'nosniff');
+  let status = 200;
+  const r = object.range as { offset?: number; length?: number; suffix?: number } | undefined;
+  if (hasRange && r && typeof object.size === 'number') {
+    const offset = r.suffix !== undefined ? object.size - r.suffix : r.offset ?? 0;
+    const length = r.suffix !== undefined ? r.suffix : r.length ?? object.size - offset;
+    headers.set('Content-Range', `bytes ${offset}-${offset + length - 1}/${object.size}`);
+    headers.set('Content-Length', String(length));
+    status = 206;
+  } else if (typeof object.size === 'number') {
+    headers.set('Content-Length', String(object.size));
+  }
+  return new Response(request.method === 'HEAD' ? null : object.body, { status, headers });
+}
+
 const OWNER_PATHS = ['/instagram/connect', '/instagram/disconnect', '/instagram/sync', '/instagram/metrics', '/gallery/revalidate', '/api/media/upload', '/api/media/delete'];
 
 export async function handle(request: Request, env: Env): Promise<Response> {
@@ -214,6 +245,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
       if (!isPageId(id)) throw new HttpError(404, 'not-found', 'Not found.');
       return serveCache(env, pageKey(id));
     }
+    if (path.startsWith('/media/')) return await serveMedia(request, env, path.slice('/media/'.length));
     if (path === '/instagram/callback' && request.method === 'GET') return await callback(request, env);
     if (path === '/whatsapp/webhook') return await whatsappWebhook(request, env);
     if (path === '/booking') {
