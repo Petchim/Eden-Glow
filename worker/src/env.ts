@@ -10,6 +10,7 @@
      WHATSAPP_ACCESS_TOKEN, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN
    Rewards vars: WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_GRAPH_VERSION
    Website bookings secrets: BOOKING_BOT_EMAIL, BOOKING_BOT_PASSWORD
+   Gallery uploads: var CLOUDINARY_CLOUD_NAME; secrets CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
    Local development only (.dev.vars):
      FIRESTORE_EMULATOR_HOST, AUTH_EMULATOR_HOST
    ===================================================================== */
@@ -21,15 +22,8 @@ export interface KVLike {
   delete(key: string): Promise<void>;
 }
 
-export interface R2Like {
-  put(key: string, value: any, options?: any): Promise<any>;
-  get(key: string, options?: any): Promise<any>;
-  delete(key: string | string[]): Promise<void>;
-}
-
 export interface Env {
   IG_KV: KVLike;
-  MEDIA_BUCKET?: R2Like;
   FIREBASE_PROJECT_ID: string;
   FIREBASE_API_KEY: string;
   INSTAGRAM_APP_ID: string;
@@ -55,6 +49,10 @@ export interface Env {
   /* Website bookings (optional until set): the Booking Bot's sign-in, both SECRETS */
   BOOKING_BOT_EMAIL?: string;
   BOOKING_BOT_PASSWORD?: string;
+  /* Gallery uploads (Cloudinary): the cloud name is a var; the API key and secret are SECRETS */
+  CLOUDINARY_CLOUD_NAME?: string;
+  CLOUDINARY_API_KEY?: string;
+  CLOUDINARY_API_SECRET?: string;
 }
 
 /** Names of required settings/secrets that are empty (never their values). */
@@ -71,6 +69,7 @@ export function emulatorHosts(env: Env): { firestore?: string; auth?: string } {
   return { firestore: ok(env.FIRESTORE_EMULATOR_HOST), auth: ok(env.AUTH_EMULATOR_HOST) };
 }
 
+export const MEDIA_CONFIG: (keyof Env)[] = ['FIREBASE_PROJECT_ID', 'CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET'];
 export const BOOKING_CONFIG: (keyof Env)[] = ['FIREBASE_PROJECT_ID', 'FIREBASE_API_KEY', 'TOKEN_KEY', 'BOOKING_BOT_EMAIL', 'BOOKING_BOT_PASSWORD'];
 export const LOYALTY_CONFIG: (keyof Env)[] = ['FIREBASE_PROJECT_ID', 'FIREBASE_API_KEY', 'TOKEN_KEY', 'LOYALTY_BOT_EMAIL', 'LOYALTY_BOT_PASSWORD'];
 export const WHATSAPP_CONFIG: (keyof Env)[] = ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID'];

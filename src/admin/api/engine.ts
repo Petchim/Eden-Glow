@@ -68,6 +68,8 @@ export interface ServiceInput {
   name?: string;
   category?: string;
   price?: number | string | null;
+  /** A starting price ("₹499+"). */
+  priceFrom?: boolean;
   durationMin?: number | string | null;
   image?: string;
   active?: boolean;
@@ -344,6 +346,8 @@ export function createEngine(getDb: () => DataSnapshot) {
         image: String(input.image || '').trim().slice(0, 500),
         active,
         published: !!input.published,
+        // only stored when set, so services without it never carry the field
+        ...(input.priceFrom && price !== null ? { priceFrom: true } : {}),
       };
     },
 

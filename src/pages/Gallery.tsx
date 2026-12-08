@@ -14,7 +14,7 @@ import { BUSINESS } from '../config/business.ts';
 import { listPublishedR2Media, listPublishedVideos } from '../lib/publicGallery.ts';
 import type { GalleryVideo } from '../types/video.ts';
 import type { R2MediaItem } from '../types/media.ts';
-import { mediaSrc } from '../config/media.ts';
+import { cldImage, cldPoster, cldVideo } from '../lib/cloudinary.ts';
 import type { GalleryImage } from '../types/content.ts';
 
 type GalleryTab = 'images' | 'videos';
@@ -119,8 +119,8 @@ export default function Gallery() {
       .map((m) => ({
         cat: m.category || 'Hair',
         caption: m.title || m.originalFileName,
-        src: mediaSrc(m),
-        full: mediaSrc(m),
+        src: cldImage(m.publicUrl, 960),
+        full: cldImage(m.publicUrl, 2000),
         ratio: 'p',
       }));
     return [...uploadedImages, ...GALLERY_IMAGES];
@@ -243,11 +243,11 @@ export default function Gallery() {
                       <div className="gpage-r2-video-wrap">
                         <video
                           className="gpage-r2-video-player"
-                          src={mediaSrc(vid)}
+                          src={cldVideo(vid.publicUrl)}
                           controls
                           playsInline
                           preload="metadata"
-                          poster={vid.thumbnailUrl}
+                          poster={vid.thumbnailUrl || cldPoster(vid.publicUrl)}
                         />
                       </div>
                       <div className="gpage-video-meta">

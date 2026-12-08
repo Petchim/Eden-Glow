@@ -10,3 +10,8 @@ SYNC_BOT_PASSWORD=  # the bot user's password in the Auth emulator
 BOOKING_BOT_EMAIL=booking-bot@example.com
 BOOKING_BOT_PASSWORD=
 INSTAGRAM_APP_SECRET=
+# Gallery uploads (Cloudinary). Real account: uploads from local testing land in the real Cloudinary
+# account (folder eden-glow/gallery). Never commit .dev.vars.
+CLOUDINARY_CLOUD_NAME=vhu4lc1h
+CLOUDINARY_API_KEY=
+CLOUDINARY_API_SECRET=

@@ -1,12 +1,14 @@
 /* =====================================================================
-   CLOUDFLARE R2 MEDIA TYPES — Eden Glow Studio
+   GALLERY UPLOAD TYPES — Eden Glow Studio
    ---------------------------------------------------------------------
-   Metadata for media files uploaded and hosted in Cloudflare R2.
-   Firestore stores metadata only; binary files reside in Cloudflare R2.
+   Metadata for photos and videos the owner uploads in the admin.
+   Firestore stores metadata only; new files are stored in Cloudinary
+   (storageProvider CLOUDINARY). Older records name Cloudflare R2
+   (CLOUDFLARE_R2) and are kept exactly as they are.
    ===================================================================== */
 
 export type MediaType = 'IMAGE' | 'VIDEO';
-export type MediaStorageProvider = 'CLOUDFLARE_R2';
+export type MediaStorageProvider = 'CLOUDFLARE_R2' | 'CLOUDINARY';
 export type MediaPublishStatus = 'PUBLISHED' | 'HIDDEN';
 
 export interface R2MediaItem {
@@ -18,11 +20,11 @@ export interface R2MediaItem {
   originalFileName: string;
   /** IMAGE or VIDEO */
   mediaType: MediaType;
-  /** Always CLOUDFLARE_R2 */
+  /** CLOUDINARY for new uploads; CLOUDFLARE_R2 for older records */
   storageProvider: MediaStorageProvider;
-  /** Full R2 object key, e.g. "gallery/images/gallery_img_abc123.jpg" */
+  /** Cloudinary public_id ("eden-glow/gallery/images/med_…") or, for older records, the R2 object key */
   storageKey: string;
-  /** Public CDN URL, e.g. "https://media.edenglowstudio.com/gallery/images/gallery_img_abc123.jpg" */
+  /** Public HTTPS URL of the original file (Cloudinary secure_url for new uploads) */
   publicUrl: string;
   /** MIME type, e.g. "image/jpeg" or "video/mp4" */
   mimeType: string;
@@ -48,6 +50,10 @@ export interface R2MediaItem {
   thumbnailUrl?: string;
   /** Video duration in seconds if known */
   durationSeconds?: number;
+  /** Pixel size and format reported by Cloudinary (new uploads) */
+  width?: number;
+  height?: number;
+  format?: string;
 }
 
 export interface CreateMediaUploadInput {
@@ -72,6 +78,8 @@ export interface R2MediaAdminApi {
     onProgress?: (percent: number) => void,
   ): Promise<R2MediaItem>;
   setStatus(id: string, status: MediaPublishStatus): Promise<R2MediaItem>;
+  /** Edit the title and (photos) category of an uploaded item. */
+  update(id: string, patch: { title?: string; category?: string }): Promise<R2MediaItem>;
   reorder(id: string, direction: 'UP' | 'DOWN'): Promise<boolean>;
   delete(id: string): Promise<boolean>;
 }

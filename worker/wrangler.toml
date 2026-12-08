@@ -10,11 +10,8 @@ compatibility_date = "2026-11-01"
 
 [[kv_namespaces]]
 binding = "IG_KV"
-id =  "8e4b669ad1724712b614e9af3a59c14b"
+id =  "6dd70f61015c4c45ae434443e546bbda"
 
-[[r2_buckets]]
-binding = "MEDIA_BUCKET"
-bucket_name = "eden-glow-media"
 
 # Every 5 minutes. :00/:15/:30/:45 = the incremental check for new posts (96/day). The other slots
 # do one step (one Instagram page) of the 6-hourly link refresh or the first import while one is
@@ -26,9 +23,12 @@ crons = ["*/5 * * * *"]
 [vars]
 FIREBASE_PROJECT_ID = "eden-glow-studio"
 # The public Firebase web API key (same value as VITE_FIREBASE_API_KEY; not a secret).
-FIREBASE_API_KEY = ""
+FIREBASE_API_KEY = "AIzaSyBcZUhqjwUi2r7b1y-_jJJOFkWN5ES9uEY"
 INSTAGRAM_APP_ID = ""
 # https://eden-glow-instagram.<your-subdomain>.workers.dev/instagram/callback (also in the Meta app)
 INSTAGRAM_REDIRECT_URI = ""
+# Gallery uploads (Cloudinary). Not a secret; the API key and secret are set with
+#   npx wrangler secret put CLOUDINARY_API_KEY   and   npx wrangler secret put CLOUDINARY_API_SECRET
+CLOUDINARY_CLOUD_NAME = "vhu4lc1h"
 # Admin addresses allowed to call the Worker, comma-separated (the Cloudflare Pages domain + local dev).
-ADMIN_ORIGINS = "http://localhost:5173"
+ADMIN_ORIGINS = "https://eden-glow.pages.dev,http://localhost:5173"

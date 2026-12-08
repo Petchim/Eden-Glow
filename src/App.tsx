@@ -4,6 +4,7 @@ import Layout from './components/layout/Layout.tsx';
 import Home from './pages/Home.tsx';
 
 // Pages other than Home load on demand, keeping the first visit light.
+const Services = lazy(() => import('./pages/Services.tsx'));
 const Hair = lazy(() => import('./pages/Hair.tsx'));
 const Skin = lazy(() => import('./pages/Skin.tsx'));
 const Nails = lazy(() => import('./pages/Nails.tsx'));
@@ -29,6 +30,7 @@ export default function App() {
       <Route path="bill" element={page(<CustomerInvoice />)} />
       <Route element={<Layout />}>
         <Route index element={<Home />} />
+        <Route path="services" element={page(<Services />)} />
         <Route path="hair" element={page(<Hair />)} />
         <Route path="skin" element={page(<Skin />)} />
         <Route path="nails" element={page(<Nails />)} />

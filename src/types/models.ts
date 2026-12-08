@@ -37,6 +37,8 @@ export interface Service {
   category: string;
   /** null until the owner sets a price (e.g. after importing the website menu). */
   price: number | null;
+  /** The price is a starting price (printed "₹499+" on the studio menu). Only stored when true. */
+  priceFrom?: boolean;
   durationMin: number | null;
   image: string;
   /** Offered when billing. Needs a price and a duration. */

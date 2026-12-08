@@ -28,6 +28,7 @@ import {
 import type { AdminApi, LoginInput } from '../api/contract.ts';
 import { today } from '../lib/format.ts';
 import type { MenuItem } from '../lib/websiteMenu.ts';
+import type { PriceListImport } from '../lib/priceListImport.ts';
 import type { AdminProfile, Appointment, AppointmentStatus, Customer, Expense, Service } from '../../types/models.ts';
 
 export { ApiError };
@@ -203,6 +204,26 @@ export const mockApi: AdminApi = {
       db.services.push(...added);
       save();
       return delay({ added: added.length, skipped: items.length - added.length });
+    },
+    async publishActive() {
+      const db = requireAuth();
+      const list = db.services.filter((s) => s.active && !s.published && s.price !== null && s.price > 0);
+      for (const s of list) s.published = true;
+      save();
+      return delay({ published: list.length });
+    },
+    async importPriceList(input: PriceListImport) {
+      const db = requireAuth();
+      const categoriesAdded = input.categories.filter((c) => !db.settings.serviceCategories.includes(c));
+      db.settings.serviceCategories = [...db.settings.serviceCategories, ...categoriesAdded];
+      const have = new Set(db.services.map((s) => s.name.toLowerCase()));
+      const skipped = input.rows.filter((it) => have.has(it.name.toLowerCase())).map((it) => it.name);
+      const added: Service[] = input.rows
+        .filter((it) => !have.has(it.name.toLowerCase()))
+        .map((it) => ({ id: uid('svc'), ...validate.service({ name: it.name, category: it.category, price: it.price, priceFrom: it.priceFrom, durationMin: it.durationMin, image: '', active: it.durationMin !== null, published: true }) }));
+      db.services.push(...added);
+      save();
+      return delay({ added: added.length, skipped, categoriesAdded, fromNotSaved: 0 });
     },
   },
 

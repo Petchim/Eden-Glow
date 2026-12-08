@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { BUSINESS, hasEmail, hasWhatsApp } from '../config/business.ts';
 import { BOOKING_SERVICES } from '../data/content.ts';
 import { SERVICE_PAGES, MAKEUP_PAGE } from '../data/services.ts';
@@ -10,6 +10,8 @@ import { phoneKey } from '../lib/phoneKey.ts';
 import Field, { ariaFor, type FormErrors } from './forms/Field.tsx';
 import EnquiryResult from './forms/EnquiryResult.tsx';
 import Icon from './ui/Icon.tsx';
+import type { PublishedService } from '../lib/publicServices.ts';
+import { formatDuration, isServiceId, priceLabel } from '../lib/serviceMenu.ts';
 
 /* Treatment options for each service, taken from the service pages. */
 const titles = (page: ServicePageContent) => page.offerings.items.map((i) => i.title);
@@ -56,7 +58,8 @@ function validate(f: BookingFields, online: boolean): FormErrors<BookingKey> {
   return e;
 }
 
-function buildMessage(f: BookingFields): string {
+function buildMessage(f: BookingFields, picked: PublishedService | null): string {
+  const listed = picked && f.treatment === picked.name ? [picked.price ? priceLabel(picked.price, picked.priceFrom) : '', formatDuration(picked.durationMin)].filter(Boolean).join(' · ') : '';
   return [
     `Hello ${BUSINESS.name}, I'd like to request an appointment.`,
     '',
@@ -64,6 +67,7 @@ function buildMessage(f: BookingFields): string {
     `Phone: ${f.phone.trim() || '—'}`,
     ...(f.email.trim() ? [`Email: ${f.email.trim()}`] : []),
     `Service: ${f.service || '—'}${f.treatment ? ` — ${f.treatment}` : ''}`,
+    ...(listed ? [`As listed on the website: ${listed}`] : []),
     `Preferred date: ${prettyDate(f.date) || '—'}`,
     `Preferred time: ${prettyTime(f.time) || '—'}`,
     ...(f.message.trim() ? [`Message: ${f.message.trim()}`] : []),
@@ -73,9 +77,10 @@ function buildMessage(f: BookingFields): string {
 }
 
 /** Appointment enquiry form. `initialService`/`initialTreatment` come from the URL. */
-export default function BookingForm({ initialService = '', initialTreatment = '' }: { initialService?: string; initialTreatment?: string }) {
+export default function BookingForm({ initialService = '', initialTreatment = '', initialItem = '' }: { initialService?: string; initialTreatment?: string; initialItem?: string }) {
   const service = BOOKING_SERVICES.includes(initialService) ? initialService : '';
   const treatment = service && TREATMENTS[service]?.includes(initialTreatment) ? initialTreatment : '';
+  const itemId = service && isServiceId(initialItem) ? initialItem : '';
   const [form, setForm] = useState<BookingFields>({ ...EMPTY, service, treatment });
   const [errors, setErrors] = useState<FormErrors<BookingKey>>({});
   const [sent, setSent] = useState<{ channel: EnquiryChannel; msg: string } | null>(null);
@@ -84,12 +89,33 @@ export default function BookingForm({ initialService = '', initialTreatment = ''
   const [booked, setBooked] = useState<{ name: string; when: string } | null>(null);
   // With Firebase connected the request is saved straight to the studio's appointments (no message to send).
   const direct = bookingsEnabled();
-  const formRef = useRef<HTMLFormElement>(null);
   const submitting = useRef(false); // blocks a second submit (Enter key / double tap) while one is saving
   // one id per booking: a retry after a network error reuses it, so the booking is saved only once
   const requestId = useRef(newBookingRequestId());
-  const message = useMemo(() => buildMessage(form), [form]);
-  const options = TREATMENTS[form.service] || [];
+  // The treatment chosen in the home page menu: name, price and duration as published in the admin.
+  const [picked, setPicked] = useState<{ status: 'none' | 'loading' | 'missing' } | { status: 'ok'; svc: PublishedService }>({ status: itemId ? 'loading' : 'none' });
+  const formRef = useRef<HTMLFormElement>(null);
+  const pickedSvc = picked.status === 'ok' ? picked.svc : null;
+  const message = useMemo(() => buildMessage(form, pickedSvc), [form, pickedSvc]);
+  const options = [...new Set([...(TREATMENTS[form.service] || []), ...(pickedSvc && form.service === service ? [pickedSvc.name] : [])])];
+
+  useEffect(() => {
+    if (!itemId) return;
+    let live = true;
+    import('../lib/publicServices.ts')
+      .then((m) => m.listPublishedServices())
+      .then((list) => {
+        if (!live) return;
+        const svc = list.find((s) => s.id === itemId);
+        if (!svc) return setPicked({ status: 'missing' });
+        setPicked({ status: 'ok', svc });
+        setForm((f) => (f.service === service && !f.treatment ? { ...f, treatment: svc.name } : f));
+      })
+      .catch(() => live && setPicked({ status: 'missing' }));
+    return () => {
+      live = false;
+    };
+  }, [itemId, service]);
   const channel = enquiryChannel();
 
   const set = (k: BookingKey) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
@@ -168,6 +194,19 @@ export default function BookingForm({ initialService = '', initialTreatment = ''
         <Field id="bk-email" label="Email" optional error={errors.email}>
           <input id="bk-email" type="email" inputMode="email" autoComplete="email" maxLength={120} value={form.email} onChange={set('email')} {...aria('email')} />
         </Field>
+        {picked.status === 'loading' && <p className="bk-picked bk-picked--loading" role="status">Loading your selected treatment…</p>}
+        {pickedSvc && form.treatment === pickedSvc.name && (
+          <div className="bk-picked" role="status">
+            <span className="mini-label">Selected treatment</span>
+            <b className="bk-picked-name">{pickedSvc.name}</b>
+            <span className="bk-picked-meta">
+              {[pickedSvc.price ? priceLabel(pickedSvc.price, pickedSvc.priceFrom) : 'Price on consultation', formatDuration(pickedSvc.durationMin)].filter(Boolean).join(' · ')}
+            </span>
+          </div>
+        )}
+        {picked.status === 'missing' && (
+          <p className="bk-picked bk-picked--missing" role="status">The treatment you chose is no longer listed online. Please pick a service below, or tell us in the message.</p>
+        )}
         <div className="field-row">
           <Field id="bk-service" label="Service category" error={errors.service}>
             <div className="select">

@@ -4,7 +4,6 @@
    Public:
      GET  /gallery.json              front: total, page ids in order, featured posts
      GET  /gallery/page/<id>         one page of published posts (≈50)
-     GET  /media/gallery/<images|videos>/<file>  an uploaded gallery file from R2 (Range ok)
    Owner only (Firebase ID token + admins/{uid}; CORS: ADMIN_ORIGINS):
      POST /instagram/connect         → Instagram approval URL
      POST /instagram/disconnect
@@ -15,6 +14,9 @@
    the Instagram settings): POST /loyalty/* (owner only), the customer's
    private invoice link POST /bill/view (site origins only) and the
    WhatsApp webhook /whatsapp/webhook — see loyalty/routes.ts.
+   Gallery uploads (owner only, own config CLOUDINARY_*; see media/routes.ts):
+     POST /api/media/sign            { mediaType } → signed one-file Cloudinary upload
+     POST /api/media/delete          { id } → removes that record's Cloudinary file
    Website bookings (site origins only, own config BOOKING_BOT_*):
      POST /booking                   find/create the customer, save the appointment (booking/)
    Instagram redirect:
@@ -29,6 +31,7 @@ import { adminCors, errorResponse, HttpError, json, PUBLIC_CORS, readJson, SECUR
 import { localDiag, requireOwner } from './auth/ownerAuth.js';
 import { billRoute, loyaltyCron, loyaltyError, loyaltyRoute, whatsappWebhook } from './loyalty/routes.js';
 import { bookingRoute } from './booking/routes.js';
+import { mediaRoute } from './media/routes.js';
 import { createFirestoreRest } from './firestore/rest.js';
 import { botSession, type BotSession } from './firestore/botSession.js';
 import { createRestRepo } from './firestore/galleryRepo.js';
@@ -176,62 +179,10 @@ async function ownerRoute(request: Request, env: Env, path: string, cors: Record
       throw new HttpError(syncStatus(err), err.code, err.message);
     }
   }
-  if (path === '/api/media/upload') {
-    if (!env.MEDIA_BUCKET) throw new HttpError(503, 'not-configured', 'Cloudflare R2 MEDIA_BUCKET binding is not configured.');
-    const storageKey = request.headers.get('X-Storage-Key') || '';
-    if (!storageKey || !/^gallery\/(images|videos)\/[A-Za-z0-9_.-]+$/.test(storageKey)) {
-      throw new HttpError(400, 'invalid-key', 'Invalid or missing storage key.');
-    }
-    const contentType = request.headers.get('Content-Type') || 'application/octet-stream';
-    await env.MEDIA_BUCKET.put(storageKey, request.body, {
-      httpMetadata: { contentType },
-    });
-    return json({ ok: true, storageKey }, 200, cors);
-  }
-  if (path === '/api/media/delete') {
-    if (!env.MEDIA_BUCKET) throw new HttpError(503, 'not-configured', 'Cloudflare R2 MEDIA_BUCKET binding is not configured.');
-    const body = await readJson<{ storageKey?: unknown }>(request);
-    const storageKey = typeof body.storageKey === 'string' ? body.storageKey : '';
-    if (!storageKey || !/^gallery\/(images|videos)\/[A-Za-z0-9_.-]+$/.test(storageKey)) {
-      throw new HttpError(400, 'invalid-key', 'Invalid storage key.');
-    }
-    await env.MEDIA_BUCKET.delete(storageKey);
-    return json({ ok: true }, 200, cors);
-  }
   throw new HttpError(404, 'not-found', 'Not found.');
 }
 
-const MEDIA_KEY = /^gallery\/(images|videos)\/[A-Za-z0-9_.-]+$/;
-
-/** Public read of an uploaded gallery file (images and videos, with Range for video seeking). */
-async function serveMedia(request: Request, env: Env, storageKey: string): Promise<Response> {
-  const headers = new Headers({ ...PUBLIC_CORS, 'Accept-Ranges': 'bytes' });
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
-  if (request.method !== 'GET' && request.method !== 'HEAD') throw new HttpError(405, 'method', 'Method not allowed.');
-  if (!MEDIA_KEY.test(storageKey)) throw new HttpError(404, 'not-found', 'Not found.');
-  if (!env.MEDIA_BUCKET) throw new HttpError(503, 'not-configured', 'Cloudflare R2 MEDIA_BUCKET binding is not configured.');
-  const hasRange = request.headers.has('Range');
-  const object = await env.MEDIA_BUCKET.get(storageKey, hasRange ? { range: request.headers } : undefined);
-  if (!object) throw new HttpError(404, 'not-found', 'Not found.');
-  object.writeHttpMetadata?.(headers);
-  if (object.httpEtag) headers.set('ETag', object.httpEtag);
-  headers.set('Cache-Control', 'public, max-age=31536000, immutable'); // keys are unique per upload
-  headers.set('X-Content-Type-Options', 'nosniff');
-  let status = 200;
-  const r = object.range as { offset?: number; length?: number; suffix?: number } | undefined;
-  if (hasRange && r && typeof object.size === 'number') {
-    const offset = r.suffix !== undefined ? object.size - r.suffix : r.offset ?? 0;
-    const length = r.suffix !== undefined ? r.suffix : r.length ?? object.size - offset;
-    headers.set('Content-Range', `bytes ${offset}-${offset + length - 1}/${object.size}`);
-    headers.set('Content-Length', String(length));
-    status = 206;
-  } else if (typeof object.size === 'number') {
-    headers.set('Content-Length', String(object.size));
-  }
-  return new Response(request.method === 'HEAD' ? null : object.body, { status, headers });
-}
-
-const OWNER_PATHS = ['/instagram/connect', '/instagram/disconnect', '/instagram/sync', '/instagram/metrics', '/gallery/revalidate', '/api/media/upload', '/api/media/delete'];
+const OWNER_PATHS = ['/instagram/connect', '/instagram/disconnect', '/instagram/sync', '/instagram/metrics', '/gallery/revalidate'];
 
 export async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
@@ -245,7 +196,6 @@ export async function handle(request: Request, env: Env): Promise<Response> {
       if (!isPageId(id)) throw new HttpError(404, 'not-found', 'Not found.');
       return serveCache(env, pageKey(id));
     }
-    if (path.startsWith('/media/')) return await serveMedia(request, env, path.slice('/media/'.length));
     if (path === '/instagram/callback' && request.method === 'GET') return await callback(request, env);
     if (path === '/whatsapp/webhook') return await whatsappWebhook(request, env);
     if (path === '/booking') {
@@ -271,6 +221,19 @@ export async function handle(request: Request, env: Env): Promise<Response> {
         return await loyaltyRoute(request, env, path, cors);
       } catch (e) {
         return loyaltyError(e, cors);
+      }
+    }
+    if (path === '/api/media/sign' || path === '/api/media/delete') {
+      const cors = adminCors(request, env.ADMIN_ORIGINS || '');
+      if (!cors) return json({ error: { code: 'forbidden-origin', message: 'This website is not allowed to upload gallery media.' } }, 403);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+      if (request.method !== 'POST') throw new HttpError(405, 'method', 'Method not allowed.');
+      try {
+        return await mediaRoute(request, env, path, cors);
+      } catch (e) {
+        if (e instanceof HttpError) return errorResponse(e, cors);
+        console.error('Media request failed', e instanceof Error ? e.name : 'unknown');
+        return errorResponse(new HttpError(500, 'internal', 'Something went wrong. Please try again.'), cors);
       }
     }
     if (OWNER_PATHS.includes(path)) {

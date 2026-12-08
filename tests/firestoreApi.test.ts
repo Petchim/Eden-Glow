@@ -7,6 +7,7 @@ import type { ApiError } from '../src/admin/api/engine.ts';
 import type { InvoiceView, ServiceRow } from '../src/admin/api/contract.ts';
 import type { Customer } from '../src/types/models.ts';
 import { websiteMenu } from '../src/admin/lib/websiteMenu.ts';
+import { importablePriceList, STUDIO_CATEGORIES } from '../src/admin/lib/studioPriceList.ts';
 import { today } from '../src/admin/lib/format.ts';
 
 /* The admin's Firebase backend, end to end, against the Auth + Firestore emulators
@@ -194,6 +195,58 @@ describe('expenses, reports and settings', () => {
     expect(s.staff).toEqual(['Anu']);
     expect((await api.settings.get()).taxRate).toBe(18);
     await rejects(api.settings.resetDemoData(), 400);
+  });
+});
+
+describe('the studio price list import', () => {
+  const input = () => ({ categories: STUDIO_CATEGORIES, rows: importablePriceList().map(({ name, category, price, priceFrom, durationMin }) => ({ name, category, price, priceFrom, durationMin })) });
+  it('adds the ten categories and every printed service exactly once, leaving existing services alone', async () => {
+    const before = await api.settings.get();
+    const mine = await api.services.save({ name: 'Hair Wash', category: 'Hair', price: 300, durationMin: 20, image: '', active: true });
+    const first = await api.services.importPriceList(input());
+    expect(first.fromNotSaved).toBe(0);
+    expect(first.categoriesAdded).toEqual(STUDIO_CATEGORIES);
+    expect(first.skipped).toEqual(['Hair Wash']);
+    expect(first.added).toBe(importablePriceList().length - 1);
+    // settings kept as they were, with the categories added after the existing ones
+    const after = await api.settings.get();
+    expect(after.serviceCategories).toEqual([...before.serviceCategories, ...STUDIO_CATEGORIES]);
+    expect(after.taxRate).toBe(before.taxRate);
+    expect(after.staff).toEqual(before.staff);
+    // the owner's own service is untouched
+    const all = await api.services.list({ includeInactive: true });
+    expect(all.find((s) => s.id === mine.id)).toMatchObject({ name: 'Hair Wash', category: 'Hair', price: 300 });
+    // every printed price saved exactly, published, with "+" where printed
+    for (const r of importablePriceList().filter((x) => x.name !== 'Hair Wash')) {
+      const s = all.find((x) => x.name === r.name);
+      expect(s, r.name).toBeTruthy();
+      expect([s!.category, s!.price, !!s!.priceFrom, s!.durationMin, s!.published, s!.active], r.name).toEqual([r.category, r.price, r.priceFrom, r.durationMin, true, r.durationMin !== null]);
+    }
+    // a second run adds nothing
+    const again = await api.services.importPriceList(input());
+    expect(again.added).toBe(0);
+    expect(again.categoriesAdded).toEqual([]);
+    expect(again.skipped).toHaveLength(importablePriceList().length);
+  });
+  it('puts active services that were never published on the website, and only those', async () => {
+    const a = await api.services.save({ name: 'Old Active Cut', category: 'Hair', price: 500, durationMin: 30, image: '', active: true, published: false });
+    const hidden = await api.services.save({ name: 'Old Hidden Cut', category: 'Hair', price: 500, durationMin: 30, image: '', active: false, published: false });
+    expect(a.published).toBe(false);
+    const r = await api.services.publishActive();
+    expect(r.published).toBeGreaterThanOrEqual(1);
+    const all = await api.services.list({ includeInactive: true });
+    expect(all.find((s) => s.id === a.id)!.published).toBe(true);
+    expect(all.find((s) => s.id === hidden.id)!.published).toBe(false);
+    expect(all.filter((s) => s.active && !s.published)).toEqual([]);
+    expect((await api.services.publishActive()).published).toBe(0);
+  });
+  it('the owner can turn a starting price off and on again', async () => {
+    const spa = (await api.services.list({ includeInactive: true })).find((s) => s.name === 'Hydrating — Short')!;
+    expect(spa.priceFrom).toBe(true);
+    const off = await api.services.save({ ...spa, priceFrom: false });
+    expect(off.priceFrom).toBeFalsy();
+    const on = await api.services.save({ ...off, priceFrom: true });
+    expect(on.priceFrom).toBe(true);
   });
 });
 

@@ -71,6 +71,7 @@ import type {
 import { paymentStatus } from '../lib/billing.ts';
 import { today } from '../lib/format.ts';
 import type { MenuItem } from '../lib/websiteMenu.ts';
+import type { PriceListImport, PriceListResult } from '../lib/priceListImport.ts';
 import type { AdminApi, LoginInput } from './contract.ts';
 import { createGalleryFirestoreApi } from './galleryFirestore.ts';
 import { createVideosFirestoreApi } from './manualVideosApi.ts';
@@ -502,9 +503,10 @@ export const firestoreApi: AdminApi = {
       if (input.id) cached('services', input.id, 'Service not found.');
       const r = ref('services', input.id);
       // Changing a price only affects new bills; saved invoices keep the price they were billed at.
-      if (input.id) await updateDoc(r, { ...data, ...stamp() });
+      // "Starting price" is only stored when set: turning it off removes the field.
+      if (input.id) await updateDoc(r, { ...data, ...(data.priceFrom ? {} : { priceFrom: deleteField() }), ...stamp() });
       else await setDoc(r, { ...data, ...stamp() });
-      put('services', r.id, data);
+      put('services', r.id, { ...data, priceFrom: data.priceFrom });
       return cached('services', r.id, 'Service not found.');
     }),
     remove: call(async (id: string) => {
@@ -532,6 +534,55 @@ export const firestoreApi: AdminApi = {
         for (const [r, data] of rows) put('services', r.id, data);
       }
       return { added: rows.length, skipped: items.length - rows.length };
+    }),
+    publishActive: call(async () => {
+      const ids = [...cache.services.values()].filter((s) => s.active && !s.published && s.price !== null && s.price > 0).map((s) => s.id);
+      for (let i = 0; i < ids.length; i += 400) {
+        const batch = writeBatch(firebase().db);
+        for (const id of ids.slice(i, i + 400)) batch.update(ref('services', id), { published: true, ...stamp() });
+        await batch.commit();
+      }
+      for (const id of ids) put('services', id, { published: true });
+      return { published: ids.length };
+    }),
+    /** Add the studio's price list: missing categories first, then each service not in the list yet.
+        Existing services are never changed (their names are reported as skipped). */
+    importPriceList: call(async (input: PriceListImport): Promise<PriceListResult> => {
+      const settings = getDb().settings;
+      const categoriesAdded = input.categories.filter((c) => !settings.serviceCategories.includes(c));
+      if (categoriesAdded.length) {
+        const serviceCategories = [...settings.serviceCategories, ...categoriesAdded];
+        const { taxEnabled, taxRate, taxLabel, staff, invoiceFooter, expenseCategories } = settings;
+        await setDoc(doc(firebase().db, 'settings', 'studio'), { taxEnabled, taxRate, taxLabel, staff, invoiceFooter, expenseCategories, serviceCategories, ...stamp() }, { merge: true });
+        settingsDoc = { ...settingsDoc, serviceCategories };
+        version += 1;
+      }
+      const have = new Set([...cache.services.values()].map((s) => s.name.toLowerCase()));
+      const skipped = input.rows.filter((it) => have.has(it.name.toLowerCase())).map((it) => it.name);
+      const fresh = input.rows.filter((it) => !have.has(it.name.toLowerCase()));
+      const prepared = fresh.map((it): [DocumentReference, ServiceFields] => [
+        ref('services'),
+        validate.service({ name: it.name, category: it.category, price: it.price, priceFrom: it.priceFrom, durationMin: it.durationMin, image: '', active: it.durationMin !== null, published: true }),
+      ]);
+      // Plain prices first; starting prices ("₹499+") in their own batch, as they need the rules that know `priceFrom`.
+      const commit = async (rows: [DocumentReference, ServiceFields][]) => {
+        if (!rows.length) return;
+        const batch = writeBatch(firebase().db);
+        for (const [r, data] of rows) batch.set(r, { ...data, ...stamp() });
+        await batch.commit();
+        for (const [r, data] of rows) put('services', r.id, data);
+      };
+      const plain = prepared.filter(([, d]) => !d.priceFrom);
+      const from = prepared.filter(([, d]) => d.priceFrom);
+      await commit(plain);
+      let fromNotSaved = 0;
+      try {
+        await commit(from);
+      } catch (e) {
+        if ((e as { code?: string }).code !== 'permission-denied') throw e;
+        fromNotSaved = from.length;
+      }
+      return { added: prepared.length - fromNotSaved, skipped, categoriesAdded, fromNotSaved };
     }),
   },
 

@@ -7,6 +7,7 @@
    ===================================================================== */
 import type { AdminProfile, AppointmentStatus, Customer, Expense, Service, StudioSettings } from '../../types/models.ts';
 import type { MenuItem } from '../lib/websiteMenu.ts';
+import type { PriceListImport, PriceListResult } from '../lib/priceListImport.ts';
 import type { GalleryAdminApi } from './galleryTypes.ts';
 import type { VideoAdminApi } from '../../types/video.ts';
 import type { R2MediaAdminApi } from '../../types/media.ts';
@@ -107,6 +108,10 @@ export interface AdminApi {
      * cancelled still uses it. Bills keep their own copy of the name and price, so they are unaffected.
      */
     remove(id: string): Promise<boolean>;
+    /** Add the studio's printed price list (see lib/studioPriceList.ts); existing services are left as they are. */
+    importPriceList(input: PriceListImport): Promise<PriceListResult>;
+    /** Publish every active, priced service that is not on the website yet. Returns how many. */
+    publishActive(): Promise<{ published: number }>;
   };
   appointments: {
     list(query?: AppointmentListQuery): Promise<AppointmentView[]>;
