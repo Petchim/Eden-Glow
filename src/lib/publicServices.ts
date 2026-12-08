@@ -27,7 +27,7 @@ function lite(): Firestore {
   return db;
 }
 
-const CACHE_KEY = 'eg.publishedServices.v1';
+const CACHE_KEY = 'eg.publishedServices.v2'; // v2: adds priceFrom
 const TTL_MS = 10 * 60 * 1000;
 let pending: Promise<PublishedService[]> | null = null;
 
@@ -50,7 +50,7 @@ async function load(): Promise<PublishedService[]> {
   const snap = await getDocs(query(collection(lite(), 'services'), where('published', '==', true)));
   const items = snap.docs.map((d) => {
     const s = d.data();
-    return { id: d.id, name: str(s.name, 80), category: str(s.category, 40), price: num(s.price), durationMin: num(s.durationMin), image: str(s.image, 500) };
+    return { id: d.id, name: str(s.name, 80), category: str(s.category, 40), price: num(s.price), priceFrom: s.priceFrom === true, durationMin: num(s.durationMin), image: str(s.image, 500) };
   });
   try {
     sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), items }));

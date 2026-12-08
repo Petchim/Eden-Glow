@@ -175,3 +175,19 @@ Setup (once):
 The bot can only read one phone-index entry, create a brand-new customer for a number that has none,
 and create a linked website appointment. It cannot list or read customers or touch billing/rewards.
 At most 6 bookings per connection per hour.
+
+## Gallery uploads (Cloudinary: POST /api/media/sign, /api/media/delete)
+
+Admin gallery photos and videos are stored in Cloudinary (cloud `vhu4lc1h`, folder
+`eden-glow/gallery/images|videos`). The API secret stays in this Worker: the admin asks
+`/api/media/sign` for a one-file signature (valid for an hour, for a file name the Worker chooses),
+uploads straight to Cloudinary with real progress, then saves the `galleryMedia/{med_…}` record.
+`/api/media/delete` reads that record with the owner's own sign-in and deletes only the Cloudinary
+file it names. Old `CLOUDFLARE_R2` records are never touched in storage. See `src/media/`.
+
+Setup (once):
+1. Cloudinary Console → Settings → API Keys: copy the API key and API secret (never paste them in chat or files).
+2. `npx wrangler secret put CLOUDINARY_API_KEY` and `npx wrangler secret put CLOUDINARY_API_SECRET`.
+   (`CLOUDINARY_CLOUD_NAME` is already in `wrangler.toml`.)
+3. Publish the Firestore rules (they accept `CLOUDINARY` gallery records), deploy the Worker, and set
+   `VITE_MEDIA_API_URL` (or `VITE_INSTAGRAM_API_URL`) in Cloudflare Pages to the Worker's address.

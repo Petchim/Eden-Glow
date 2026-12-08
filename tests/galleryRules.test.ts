@@ -305,3 +305,85 @@ describe('Cloudflare R2 galleryMedia rules', () => {
     await assertSucceeds(deleteDoc(doc(owner(), 'galleryMedia', 'med_hid1')));
   });
 });
+
+describe('Cloudinary galleryMedia rules', () => {
+  const ID = 'med_mj3k2a1b_abc123';
+  const cld = (id = ID, over = {}) => ({
+    fileName: `${id}.jpg`,
+    originalFileName: 'bridal.jpg',
+    mediaType: 'IMAGE',
+    storageProvider: 'CLOUDINARY',
+    storageKey: `eden-glow/gallery/images/${id}`,
+    publicUrl: `https://res.cloudinary.com/vhu4lc1h/image/upload/v1765190000/eden-glow/gallery/images/${id}.jpg`,
+    mimeType: 'image/jpeg',
+    sizeBytes: 245000,
+    status: 'PUBLISHED',
+    sortOrder: 900,
+    createdAt: '2026-12-08T10:00:00.000Z',
+    updatedAt: '2026-12-08T10:00:00.000Z',
+    createdBy: OWNER,
+    title: 'Bridal look',
+    caption: '',
+    category: 'Hair',
+    width: 1600,
+    height: 2000,
+    format: 'jpg',
+    ...over,
+  });
+
+  it("the owner saves a record only for that record's own file in the studio's Cloudinary account", async () => {
+    await assertSucceeds(setDoc(doc(owner(), 'galleryMedia', ID), cld()));
+    const vid = 'med_mj3k2a1b_vvvvvv';
+    await assertSucceeds(setDoc(doc(owner(), 'galleryMedia', vid), cld(vid, { mediaType: 'VIDEO', mimeType: 'video/mp4', storageKey: `eden-glow/gallery/videos/${vid}`, publicUrl: `https://res.cloudinary.com/vhu4lc1h/video/upload/v1/eden-glow/gallery/videos/${vid}.mp4` })));
+    // another record's file, another folder, another Cloudinary account, a non-Cloudinary address, a bad width
+    await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_other1'), cld(ID)));
+    await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_other2'), cld('med_mj3k2a1b_other2', { storageKey: 'samples/med_mj3k2a1b_other2' })));
+    await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_other3'), cld('med_mj3k2a1b_other3', { publicUrl: 'https://res.cloudinary.com/someone-else/image/upload/x.jpg' })));
+    await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_other4'), cld('med_mj3k2a1b_other4', { publicUrl: 'https://evil.example/x.jpg' })));
+    await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_other5'), cld('med_mj3k2a1b_other5', { width: 'wide' })));
+    // an image record can't name a video file
+    await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_other6'), cld('med_mj3k2a1b_other6', { storageKey: 'eden-glow/gallery/videos/med_mj3k2a1b_other6' })));
+    // only the owner
+    await assertFails(setDoc(doc(stranger(), 'galleryMedia', 'med_mj3k2a1b_hack01'), cld('med_mj3k2a1b_hack01', { createdBy: 'someone-else' })));
+    await assertFails(setDoc(doc(visitor(), 'galleryMedia', 'med_mj3k2a1b_hack02'), cld('med_mj3k2a1b_hack02')));
+  });
+
+  it('visitors read published Cloudinary records (by id and by the public query), never hidden ones', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'galleryMedia', ID), cld());
+      await setDoc(doc(ctx.firestore(), 'galleryMedia', 'med_mj3k2a1b_hidden'), cld('med_mj3k2a1b_hidden', { status: 'HIDDEN' }));
+    });
+    await assertSucceeds(getDoc(doc(visitor(), 'galleryMedia', ID)));
+    await assertFails(getDoc(doc(visitor(), 'galleryMedia', 'med_mj3k2a1b_hidden')));
+    await assertSucceeds(getDocs(query(collection(visitor(), 'galleryMedia'), where('storageProvider', '==', 'CLOUDINARY'), where('status', '==', 'PUBLISHED'), orderBy('sortOrder', 'desc'), limit(100))));
+    await assertFails(getDocs(query(collection(visitor(), 'galleryMedia'), where('storageProvider', '==', 'CLOUDINARY'))));
+  });
+
+  it('the owner publishes/hides, edits title and category, reorders and deletes; the file address and key never change', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'galleryMedia', ID), cld());
+    });
+    const ref = doc(owner(), 'galleryMedia', ID);
+    await assertSucceeds(updateDoc(ref, { status: 'HIDDEN', updatedAt: '2026-12-08T11:00:00.000Z' }));
+    await assertSucceeds(updateDoc(ref, { title: 'Soft glam bridal', category: 'Makeup', updatedAt: '2026-12-08T11:01:00.000Z' }));
+    await assertSucceeds(updateDoc(ref, { sortOrder: 100, updatedAt: '2026-12-08T11:02:00.000Z' }));
+    await assertFails(updateDoc(ref, { title: 'x'.repeat(121) }));
+    await assertFails(updateDoc(ref, { publicUrl: 'https://evil.example/x.jpg' }));
+    await assertFails(updateDoc(ref, { storageKey: 'eden-glow/gallery/images/med_mj3k2a1b_zzzzzz' }));
+    await assertFails(updateDoc(ref, { storageProvider: 'CLOUDFLARE_R2' }));
+    await assertFails(updateDoc(ref, { mediaType: 'VIDEO' }));
+    await assertFails(updateDoc(doc(stranger(), 'galleryMedia', ID), { status: 'PUBLISHED' }));
+    await assertFails(deleteDoc(doc(stranger(), 'galleryMedia', ID)));
+    await assertSucceeds(deleteDoc(ref));
+  });
+
+  it('old Cloudflare R2 records keep working exactly as before (read, publish/hide, title, delete)', async () => {
+    const r2 = { fileName: 'med_old.jpg', originalFileName: 'old.jpg', mediaType: 'IMAGE', storageProvider: 'CLOUDFLARE_R2', storageKey: 'gallery/images/med_old.jpg', publicUrl: 'https://media.edenglowstudio.com/gallery/images/med_old.jpg', mimeType: 'image/jpeg', sizeBytes: 1, status: 'PUBLISHED', sortOrder: 1, createdAt: '2026-11-26T10:00:00.000Z', updatedAt: '2026-11-26T10:00:00.000Z', createdBy: OWNER };
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'galleryMedia', 'med_old'), r2);
+    });
+    await assertSucceeds(getDocs(query(collection(visitor(), 'galleryMedia'), where('storageProvider', '==', 'CLOUDFLARE_R2'), where('status', '==', 'PUBLISHED'))));
+    await assertSucceeds(updateDoc(doc(owner(), 'galleryMedia', 'med_old'), { status: 'HIDDEN', title: 'Old', updatedAt: '2026-12-08T11:00:00.000Z' }));
+    await assertSucceeds(deleteDoc(doc(owner(), 'galleryMedia', 'med_old')));
+  });
+});

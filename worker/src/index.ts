@@ -14,6 +14,9 @@
    the Instagram settings): POST /loyalty/* (owner only), the customer's
    private invoice link POST /bill/view (site origins only) and the
    WhatsApp webhook /whatsapp/webhook — see loyalty/routes.ts.
+   Gallery uploads (owner only, own config CLOUDINARY_*; see media/routes.ts):
+     POST /api/media/sign            { mediaType } → signed one-file Cloudinary upload
+     POST /api/media/delete          { id } → removes that record's Cloudinary file
    Website bookings (site origins only, own config BOOKING_BOT_*):
      POST /booking                   find/create the customer, save the appointment (booking/)
    Instagram redirect:
@@ -28,6 +31,7 @@ import { adminCors, errorResponse, HttpError, json, PUBLIC_CORS, readJson, SECUR
 import { localDiag, requireOwner } from './auth/ownerAuth.js';
 import { billRoute, loyaltyCron, loyaltyError, loyaltyRoute, whatsappWebhook } from './loyalty/routes.js';
 import { bookingRoute } from './booking/routes.js';
+import { mediaRoute } from './media/routes.js';
 import { createFirestoreRest } from './firestore/rest.js';
 import { botSession, type BotSession } from './firestore/botSession.js';
 import { createRestRepo } from './firestore/galleryRepo.js';
@@ -175,32 +179,10 @@ async function ownerRoute(request: Request, env: Env, path: string, cors: Record
       throw new HttpError(syncStatus(err), err.code, err.message);
     }
   }
-  if (path === '/api/media/upload') {
-    if (!env.MEDIA_BUCKET) throw new HttpError(503, 'not-configured', 'Cloudflare R2 MEDIA_BUCKET binding is not configured.');
-    const storageKey = request.headers.get('X-Storage-Key') || '';
-    if (!storageKey || !/^gallery\/(images|videos)\/[A-Za-z0-9_.-]+$/.test(storageKey)) {
-      throw new HttpError(400, 'invalid-key', 'Invalid or missing storage key.');
-    }
-    const contentType = request.headers.get('Content-Type') || 'application/octet-stream';
-    await env.MEDIA_BUCKET.put(storageKey, request.body, {
-      httpMetadata: { contentType },
-    });
-    return json({ ok: true, storageKey }, 200, cors);
-  }
-  if (path === '/api/media/delete') {
-    if (!env.MEDIA_BUCKET) throw new HttpError(503, 'not-configured', 'Cloudflare R2 MEDIA_BUCKET binding is not configured.');
-    const body = await readJson<{ storageKey?: unknown }>(request);
-    const storageKey = typeof body.storageKey === 'string' ? body.storageKey : '';
-    if (!storageKey || !/^gallery\/(images|videos)\/[A-Za-z0-9_.-]+$/.test(storageKey)) {
-      throw new HttpError(400, 'invalid-key', 'Invalid storage key.');
-    }
-    await env.MEDIA_BUCKET.delete(storageKey);
-    return json({ ok: true }, 200, cors);
-  }
   throw new HttpError(404, 'not-found', 'Not found.');
 }
 
-const OWNER_PATHS = ['/instagram/connect', '/instagram/disconnect', '/instagram/sync', '/instagram/metrics', '/gallery/revalidate', '/api/media/upload', '/api/media/delete'];
+const OWNER_PATHS = ['/instagram/connect', '/instagram/disconnect', '/instagram/sync', '/instagram/metrics', '/gallery/revalidate'];
 
 export async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
@@ -239,6 +221,19 @@ export async function handle(request: Request, env: Env): Promise<Response> {
         return await loyaltyRoute(request, env, path, cors);
       } catch (e) {
         return loyaltyError(e, cors);
+      }
+    }
+    if (path === '/api/media/sign' || path === '/api/media/delete') {
+      const cors = adminCors(request, env.ADMIN_ORIGINS || '');
+      if (!cors) return json({ error: { code: 'forbidden-origin', message: 'This website is not allowed to upload gallery media.' } }, 403);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+      if (request.method !== 'POST') throw new HttpError(405, 'method', 'Method not allowed.');
+      try {
+        return await mediaRoute(request, env, path, cors);
+      } catch (e) {
+        if (e instanceof HttpError) return errorResponse(e, cors);
+        console.error('Media request failed', e instanceof Error ? e.name : 'unknown');
+        return errorResponse(new HttpError(500, 'internal', 'Something went wrong. Please try again.'), cors);
       }
     }
     if (OWNER_PATHS.includes(path)) {

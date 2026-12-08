@@ -169,6 +169,15 @@ describe('signed-in users who are not the owner', () => {
 });
 
 describe('the owner', () => {
+  it('can save a starting price ("₹499+") as priceFrom: true, and nothing else in that field', async () => {
+    const db = owner();
+    await assertSucceeds(setDoc(doc(db, 'services', 'from1'), { ...service({ name: 'Clean Up', price: 499, durationMin: null, active: false, published: true }), priceFrom: true, updatedAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, 'services', 'from2'), { ...service({ name: 'X' }), priceFrom: false, updatedAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, 'services', 'from3'), { ...service({ name: 'Y' }), priceFrom: 'yes', updatedAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, 'services', 'from4'), { ...service({ name: 'Z', price: null, active: false }), priceFrom: true, updatedAt: serverTimestamp() }));
+    // visitors read it with the rest of a published service
+    await assertSucceeds(getDoc(doc(visitor(), 'services', 'from1')));
+  });
   it('reads and edits business records', async () => {
     await assertSucceeds(getDocs(collection(owner(), 'customers')));
     await assertSucceeds(getDocs(collection(owner(), 'services')));

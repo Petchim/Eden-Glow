@@ -78,6 +78,56 @@
   transition: background-color 0.4s ease, color 0.4s ease, border-color 0.4s ease, transform 0.45s var(--ease);
 }
 .icon-btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; transform: translateY(-2px); }
+/* "Menu": opens the services menu panel (burgundy, as in the approved design) */
+.header-menu-btn {
+  flex: none; display: inline-flex; align-items: center; gap: 9px; min-height: 52px; padding: 0 22px;
+  border: 1px solid var(--burgundy); border-radius: 10px; background: var(--burgundy); color: #fff;
+  font: 500 14.5px/1 var(--sans); letter-spacing: 0.02em; cursor: pointer;
+  box-shadow: 0 0 0 4px rgba(217, 149, 161, 0.28), 0 12px 22px -14px rgba(122, 24, 48, 0.75);
+  transition: transform 0.45s var(--ease), background-color 0.35s ease, box-shadow 0.45s var(--ease);
+}
+.header-menu-btn:hover { background: var(--wine); transform: translateY(-2px); box-shadow: 0 0 0 5px rgba(217, 149, 161, 0.36), 0 18px 28px -14px rgba(122, 24, 48, 0.8); }
+.header-menu-btn:focus-visible { outline: 2px solid var(--burgundy); outline-offset: 4px; }
+.header-menu-btn[aria-expanded="true"] { background: var(--wine); }
+.mmenu-services { width: 100%; justify-content: center; gap: 10px; margin-bottom: 12px; }
+/* With "Menu" in the row the header is tighter: no divider, closer links, and between 1180px and
+   1366px the appointment button uses its short label. */
+@media (min-width: 1180px) {
+  .header-divider { display: none; }
+  .header-row { gap: 20px; }
+  .header-nav > ul { gap: clamp(18px, 1.9vw, 34px); }
+  .header-actions { gap: 10px; }
+  .btn.header-cta { padding: 0 18px; }
+  .header-menu-btn { padding: 0 16px; }
+}
+@media (min-width: 1180px) and (max-width: 1365.98px) {
+  .header-nav > ul { gap: 20px; }
+  .header-cta-full { display: none; }
+  .header-cta-short { display: inline; }
+}
+@media (max-width: 1179.98px) {
+  .header-menu-btn { min-height: 46px; padding: 0 14px; }
+}
+@media (max-width: 900px) {
+  .header-cta-full { display: none; }
+  .header-cta-short { display: inline; }
+}
+@media (max-width: 720px) {
+  .header-menu-btn { min-height: 40px; padding: 0 12px; gap: 6px; font-size: 12.5px; border-radius: 8px; box-shadow: 0 0 0 3px rgba(217, 149, 161, 0.25); }
+}
+/* phones: "Menu" becomes a square grid button; the "Book" button gives way to the booking
+   bar and the hero's own button (as on the smallest phones), so the row never overflows */
+@media (max-width: 480px) {
+  .header-cta { display: none !important; }
+  .header-menu-btn { width: 40px; padding: 0; justify-content: center; }
+  .header-menu-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+@media (max-width: 374px) {
+  .header-menu-btn { width: 36px; min-height: 36px; }
+}
+@media (max-width: 340px) {
+  .header-actions { gap: 2px; }
+}
 .burger { flex: none; display: inline-flex; width: 46px; height: 46px; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--accent); transition: color 0.3s ease; }
 .burger:hover { color: var(--accent-hover); }
 .burger--close { border: 1px solid var(--line); }

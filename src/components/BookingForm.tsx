@@ -11,7 +11,7 @@ import Field, { ariaFor, type FormErrors } from './forms/Field.tsx';
 import EnquiryResult from './forms/EnquiryResult.tsx';
 import Icon from './ui/Icon.tsx';
 import type { PublishedService } from '../lib/publicServices.ts';
-import { formatDuration, formatPrice, isServiceId } from '../lib/serviceMenu.ts';
+import { formatDuration, isServiceId, priceLabel } from '../lib/serviceMenu.ts';
 
 /* Treatment options for each service, taken from the service pages. */
 const titles = (page: ServicePageContent) => page.offerings.items.map((i) => i.title);
@@ -59,7 +59,7 @@ function validate(f: BookingFields, online: boolean): FormErrors<BookingKey> {
 }
 
 function buildMessage(f: BookingFields, picked: PublishedService | null): string {
-  const listed = picked && f.treatment === picked.name ? [picked.price ? formatPrice(picked.price) : '', formatDuration(picked.durationMin)].filter(Boolean).join(' · ') : '';
+  const listed = picked && f.treatment === picked.name ? [picked.price ? priceLabel(picked.price, picked.priceFrom) : '', formatDuration(picked.durationMin)].filter(Boolean).join(' · ') : '';
   return [
     `Hello ${BUSINESS.name}, I'd like to request an appointment.`,
     '',
@@ -200,7 +200,7 @@ export default function BookingForm({ initialService = '', initialTreatment = ''
             <span className="mini-label">Selected treatment</span>
             <b className="bk-picked-name">{pickedSvc.name}</b>
             <span className="bk-picked-meta">
-              {[pickedSvc.price ? formatPrice(pickedSvc.price) : 'Price on consultation', formatDuration(pickedSvc.durationMin)].filter(Boolean).join(' · ')}
+              {[pickedSvc.price ? priceLabel(pickedSvc.price, pickedSvc.priceFrom) : 'Price on consultation', formatDuration(pickedSvc.durationMin)].filter(Boolean).join(' · ')}
             </span>
           </div>
         )}

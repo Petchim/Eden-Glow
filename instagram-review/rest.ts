@@ -10,7 +10,7 @@
    none of. Callers that need "create only if missing" handle the rare
    conflict with batchGet (see galleryRepo.ts).
    ===================================================================== */
-import type { Fetch } from '../budget.js';
+import type { Fetch } from '../worker/src/budget.js';
 
 export type FsValue =
   | { nullValue: null }

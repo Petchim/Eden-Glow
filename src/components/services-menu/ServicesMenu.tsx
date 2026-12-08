@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { bookLink } from '../../data/content.ts';
 import { usePublishedServices } from '../../hooks/usePublishedServices.ts';
 import { buildMenu, formatPrice, searchMenu, MENU_CATEGORIES, type Menu, type MenuCategory } from '../../lib/serviceMenu.ts';
@@ -18,7 +18,7 @@ const FEATURED = ['hair-colour', 'facial-skin', 'lash-brow'];
 
 /* Home page services menu: introduction, the ten category cards, the service explorer
    (live prices from Firestore) and three featured treatments. */
-export default function ServicesMenu() {
+export default function ServicesMenu({ page = false }: { page?: boolean }) {
   const state = usePublishedServices();
   const services = state.status === 'ready' ? state.services : null;
   const menu: Menu = useMemo(() => buildMenu(services ?? []), [services]);
@@ -58,15 +58,21 @@ export default function ServicesMenu() {
 
   return (
     <>
-      <section className="section sm" id="services" aria-labelledby="sm-title">
+      <section className={`section sm ${page ? 'sm--page' : ''}`} id="services" aria-labelledby="sm-title">
         <div className="wrap">
+          {page && (
+            <nav className="crumbs sm-crumbs" aria-label="Breadcrumb">
+              <ol>
+                <li><Link to="/">Home</Link></li>
+                <li aria-current="page">Services</li>
+              </ol>
+            </nav>
+          )}
           <header className="sm-intro">
             <Leaf className="sm-leaf" stroke={0.8} />
             <Reveal>
               <p className="eyebrow sm-eyebrow">Our services</p>
-              <h2 className="sm-title" id="sm-title">
-                Discover Your Beauty <em>Ritual</em>
-              </h2>
+              <Title page={page} />
             </Reveal>
             <Reveal delay={120}>
               <p className="sm-sub">Thoughtfully curated treatments for your hair, skin, nails and overall well-being.</p>
@@ -93,7 +99,7 @@ export default function ServicesMenu() {
                       </span>
                     )}
                     <span className="smc-go">
-                      Explore<span className="smc-go-more">&nbsp;Services</span> <Icon name="arrow" size={14} />
+                      <span>Explore<span className="smc-go-more"> Services</span></span> <Icon name="arrow" size={14} />
                     </span>
                   </span>
                 </a>
@@ -160,6 +166,16 @@ export default function ServicesMenu() {
 
       <Featured cats={FEATURED.map((k) => byKey.get(k)!).filter(Boolean)} href={href} onExplore={exploreLink} />
     </>
+  );
+}
+
+/* The page's main heading on /services, a section heading on the home page. */
+function Title({ page }: { page: boolean }) {
+  const Tag = page ? 'h1' : 'h2';
+  return (
+    <Tag className={`sm-title ${page ? 'sm-title--page' : ''}`} id="sm-title">
+      Discover Your Beauty <em>Ritual</em>
+    </Tag>
   );
 }
 

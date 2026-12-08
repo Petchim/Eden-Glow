@@ -155,7 +155,7 @@ export async function listPublishedVideos(): Promise<GalleryVideo[]> {
 }
 
 /**
- * Public list of published Cloudflare R2 media (Images and Videos).
+ * Public list of published uploaded media (Images and Videos): Cloudinary uploads and older R2 records.
  * Public visitors can read status == 'PUBLISHED' only.
  */
 export async function listPublishedR2Media(): Promise<R2MediaItem[]> {
@@ -164,13 +164,14 @@ export async function listPublishedR2Media(): Promise<R2MediaItem[]> {
     return getMockPublishedMedia();
   }
 
-  try {
-    let snap;
+  // One query per storage provider (each provably allowed by the rules), merged. Old R2 records
+  // keep loading even if the Cloudinary query is refused, e.g. before the new rules are published.
+  const published = async (provider: 'CLOUDFLARE_R2' | 'CLOUDINARY') => {
     try {
-      snap = await getDocs(
+      return await getDocs(
         query(
           collection(lite(), 'galleryMedia'),
-          where('storageProvider', '==', 'CLOUDFLARE_R2'),
+          where('storageProvider', '==', provider),
           where('status', '==', 'PUBLISHED'),
           orderBy('sortOrder', 'desc'),
           limit(100),
@@ -178,15 +179,21 @@ export async function listPublishedR2Media(): Promise<R2MediaItem[]> {
       );
     } catch {
       // Fallback query without orderBy in case composite index is not yet built in Firestore
-      snap = await getDocs(
+      return getDocs(
         query(
           collection(lite(), 'galleryMedia'),
-          where('storageProvider', '==', 'CLOUDFLARE_R2'),
+          where('storageProvider', '==', provider),
           where('status', '==', 'PUBLISHED'),
           limit(100),
         ),
       );
     }
+  };
+
+  try {
+    const [r2, cloud] = await Promise.allSettled([published('CLOUDFLARE_R2'), published('CLOUDINARY')]);
+    if (r2.status === 'rejected' && cloud.status === 'rejected') throw r2.reason;
+    const snap = { docs: [...(r2.status === 'fulfilled' ? r2.value.docs : []), ...(cloud.status === 'fulfilled' ? cloud.value.docs : [])] };
     const list = snap.docs
       .map((d) => ({
         id: d.id,

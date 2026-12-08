@@ -7,6 +7,7 @@
    ===================================================================== */
 import type { AdminProfile, AppointmentStatus, Customer, Expense, Service, StudioSettings } from '../../types/models.ts';
 import type { MenuItem } from '../lib/websiteMenu.ts';
+import type { PriceListImport, PriceListResult } from '../lib/priceListImport.ts';
 import type { GalleryAdminApi } from './galleryTypes.ts';
 import type { VideoAdminApi } from '../../types/video.ts';
 import type { R2MediaAdminApi } from '../../types/media.ts';
@@ -98,6 +99,10 @@ export interface AdminApi {
     save(input: ServiceInput): Promise<Service>;
     /** Adds the website's treatments that are not in the list yet. */
     importMenu(items: MenuItem[]): Promise<{ added: number; skipped: number }>;
+    /** Add the studio's printed price list (see lib/studioPriceList.ts); existing services are left as they are. */
+    importPriceList(input: PriceListImport): Promise<PriceListResult>;
+    /** Publish every active, priced service that is not on the website yet. Returns how many. */
+    publishActive(): Promise<{ published: number }>;
   };
   appointments: {
     list(query?: AppointmentListQuery): Promise<AppointmentView[]>;

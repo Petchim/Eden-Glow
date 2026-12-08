@@ -7,6 +7,14 @@ const PATHS = {
   close: <path d="M5 5l14 14M19 5L5 19" />,
   menu: <path d="M3 8h18M9 16h12" />,
   menu3: <path d="M4 7h16M4 12h16M4 17h16" />,
+  grid: (
+    <>
+      <rect x="4" y="4" width="6.5" height="6.5" rx="1.6" />
+      <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" />
+      <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" />
+      <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" />
+    </>
+  ),
   search: (
     <>
       <circle cx="10.5" cy="10.5" r="6.5" />

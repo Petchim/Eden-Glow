@@ -6,6 +6,13 @@ import { bookingRoute, RATE_MAX } from '../src/booking/routes.ts';
 import { HttpError } from '../src/http.ts';
 import type { Env } from '../src/env.ts';
 import { memoryKV } from './helpers.ts';
+import type { Appointment, Customer } from '../../src/types/models.ts';
+
+/** The collections these tests read back, with the app's model for each. */
+interface Stored {
+  customers: Customer;
+  appointments: Appointment;
+}
 
 /* An in-memory Firestore with real commit semantics: all-or-nothing, "must not exist" /
    update-time preconditions, and (like the real one) a create of an existing document is
@@ -59,7 +66,9 @@ function memoryFirestore(seed: Record<string, Record<string, unknown>> = {}) {
       }
     },
   };
-  const all = (col: string) => [...docs.entries()].filter(([p]) => p.startsWith(`${col}/`)).map(([p, d]) => ({ id: p.split('/')[1], ...d.data }));
+  // Every document in a collection, typed as the app's own model for it (the id is the document id).
+  const all = <C extends keyof Stored>(col: C): Stored[C][] =>
+    [...docs.entries()].filter(([p]) => p.startsWith(`${col}/`)).map(([p, d]) => ({ id: p.split('/')[1], ...d.data }) as Stored[C]);
   return { fs, docs, stats, all };
 }
 

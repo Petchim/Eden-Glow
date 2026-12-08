@@ -181,6 +181,18 @@ export function createR2MediaMock(requireAuth: () => void): R2MediaAdminApi {
       return wait({ ...item });
     },
 
+    async update(id: string, patch: { title?: string; category?: string }): Promise<R2MediaItem> {
+      requireAuth();
+      const item = mockMedia.find((m) => m.id === id);
+      if (!item) throw new ApiError(404, 'Media item not found.');
+      const title = (patch.title ?? item.title ?? '').trim();
+      if (!title) throw new ApiError(400, 'Please enter a title.');
+      item.title = title;
+      if (item.mediaType === 'IMAGE' && patch.category) item.category = patch.category;
+      item.updatedAt = new Date().toISOString();
+      return wait({ ...item });
+    },
+
     async reorder(id: string, direction: 'UP' | 'DOWN'): Promise<boolean> {
       requireAuth();
       const sorted = [...mockMedia].sort((a, b) => b.sortOrder - a.sortOrder);

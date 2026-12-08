@@ -2,8 +2,9 @@
    GALLERY MANAGEMENT
    ---------------------------------------------------------------------
    Two tabs:
-   • Cloudflare R2 Media — photos and videos uploaded to the studio's
-     own storage (upload, publish/hide, order, delete).
+   • Uploaded Media — photos and videos the studio uploads, stored in
+     Cloudinary (upload, preview, publish/hide, edit title/category,
+     order, delete). Older Cloudflare R2 records are listed as before.
    • Instagram Reels — Reels added by link. Each shows Instagram's own
      player on demand, plus the thumbnail, caption, date and real
      views / likes / comments when the Instagram API has synced that
@@ -20,6 +21,7 @@ import type { MediaPublishStatus, MediaType, R2MediaItem } from '../../types/med
 import type { GalleryVideo, VideoStatus } from '../../types/video.ts';
 import { parseInstagramUrl } from '../../utils/instagram.ts';
 import { validateMediaFile } from '../../config/media.ts';
+import { cldImage, cldPoster, cldVideo } from '../../lib/cloudinary.ts';
 import { asApiError, useAction, useAdminTitle } from '../hooks.ts';
 import { useAuth } from '../auth.tsx';
 import { fmtDateTime } from '../lib/format.ts';
@@ -87,6 +89,7 @@ export default function GalleryAdmin() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [viewingMedia, setViewingMedia] = useState<R2MediaItem | null>(null);
   const [deletingMedia, setDeletingMedia] = useState<R2MediaItem | null>(null);
+  const [editingMedia, setEditingMedia] = useState<R2MediaItem | null>(null);
 
   /* ---------- Instagram Reels ---------- */
   const [videos, setVideos] = useState<GalleryVideo[]>([]);
@@ -191,7 +194,7 @@ export default function GalleryAdmin() {
     setBusyId(null);
     setDeletingMedia(null);
     if (ok) {
-      setNotice({ tone: 'ok', text: `Deleted “${item.title || item.originalFileName}” from the gallery and Cloudflare R2.` });
+      setNotice({ tone: 'ok', text: `Deleted “${item.title || item.originalFileName}” from the gallery${item.storageProvider === 'CLOUDINARY' ? ' and Cloudinary' : ''}.` });
       void loadMedia();
     }
   };
@@ -289,10 +292,10 @@ export default function GalleryAdmin() {
 
   return (
     <div className="ad-page ad-gm">
-      <PageHeader title="Gallery Management" sub="Photos and videos for the website gallery: your own uploads in Cloudflare R2, and Reels from Instagram." actions={headerAction} />
+      <PageHeader title="Gallery Management" sub="Photos and videos for the website gallery: your own uploads (stored in Cloudinary), and Reels from Instagram." actions={headerAction} />
 
       <div className="ad-gm-tabs" role="tablist" aria-label="Gallery source">
-        <GmTab id="R2_MEDIA" active={tab} onSelect={setTab} icon="images" label="Cloudflare R2 Media" count={mStats.total} />
+        <GmTab id="R2_MEDIA" active={tab} onSelect={setTab} icon="images" label="Uploaded Media" count={mStats.total} />
         <GmTab id="INSTAGRAM" active={tab} onSelect={setTab} icon="instagram" label="Instagram Reels" count={vStats.total} />
       </div>
 
@@ -330,7 +333,7 @@ export default function GalleryAdmin() {
             <ErrorNote error={mediaError} onRetry={loadMedia} />
           ) : !mediaItems.length ? (
             <div className="ad-card">
-              <Empty icon="images" title="No media uploaded yet" text="Upload photos or videos to Cloudflare R2. Each one can be published to the website gallery or kept hidden." action={<button type="button" className="ad-btn ad-btn--primary ad-mt-s" onClick={() => setUploadOpen(true)}><AIcon name="plus" /> Upload Media</button>} />
+              <Empty icon="images" title="No media uploaded yet" text="Upload photos or videos (stored in Cloudinary). Each one can be published to the website gallery or kept hidden." action={<button type="button" className="ad-btn ad-btn--primary ad-mt-s" onClick={() => setUploadOpen(true)}><AIcon name="plus" /> Upload Media</button>} />
             </div>
           ) : !shownMedia.length ? (
             <div className="ad-card">
@@ -349,10 +352,10 @@ export default function GalleryAdmin() {
                     <article key={item.id} className="ad-gm-card">
                       <button type="button" className="ad-gm-thumb" onClick={() => setViewingMedia(item)} aria-label={`Preview ${name}`}>
                         {item.mediaType === 'IMAGE' ? (
-                          <img src={item.publicUrl} alt="" loading="lazy" decoding="async" />
+                          <img src={cldImage(item.publicUrl, 640)} alt="" loading="lazy" decoding="async" />
                         ) : (
                           <>
-                            <video src={item.publicUrl} poster={item.thumbnailUrl} preload="metadata" muted playsInline />
+                            <video src={cldVideo(item.publicUrl)} poster={item.thumbnailUrl || cldPoster(item.publicUrl, 640)} preload="metadata" muted playsInline />
                             <span className="ad-gm-play" aria-hidden="true">
                               <AIcon name="play" size={22} />
                             </span>
@@ -377,6 +380,7 @@ export default function GalleryAdmin() {
                           onUp={pos > 0 ? () => moveMedia(item, 'UP') : undefined}
                           onDown={pos < mediaItems.length - 1 ? () => moveMedia(item, 'DOWN') : undefined}
                           onDelete={() => setDeletingMedia(item)}
+                          onEdit={() => setEditingMedia(item)}
                           name={name}
                         />
                       </div>
@@ -474,8 +478,21 @@ export default function GalleryAdmin() {
           onClose={() => setUploadOpen(false)}
           onDone={(n, status) => {
             setUploadOpen(false);
-            setNotice({ tone: 'ok', text: `Uploaded ${n} file${n === 1 ? '' : 's'} to Cloudflare R2 (${status === 'PUBLISHED' ? 'published' : 'hidden'}).` });
+            setNotice({ tone: 'ok', text: `Uploaded ${n} file${n === 1 ? '' : 's'} to Cloudinary (${status === 'PUBLISHED' ? 'published' : 'hidden'}).` });
             void loadMedia();
+          }}
+          onSaved={() => void loadMedia()}
+        />
+      )}
+
+      {editingMedia && (
+        <EditMediaDialog
+          item={editingMedia}
+          onClose={() => setEditingMedia(null)}
+          onDone={(updated) => {
+            setEditingMedia(null);
+            setMediaItems((list) => list.map((m) => (m.id === updated.id ? updated : m)));
+            setNotice({ tone: 'ok', text: `Saved “${updated.title || updated.originalFileName}”.` });
           }}
         />
       )}
@@ -496,9 +513,9 @@ export default function GalleryAdmin() {
         <Modal open title={viewingMedia.title || viewingMedia.originalFileName} onClose={() => setViewingMedia(null)} wide>
           <div className="ad-gm-viewer">
             {viewingMedia.mediaType === 'IMAGE' ? (
-              <img src={viewingMedia.publicUrl} alt={viewingMedia.title || viewingMedia.originalFileName} />
+              <img src={cldImage(viewingMedia.publicUrl, 1600)} alt={viewingMedia.title || viewingMedia.originalFileName} />
             ) : (
-              <video src={viewingMedia.publicUrl} controls autoPlay playsInline />
+              <video src={cldVideo(viewingMedia.publicUrl)} poster={viewingMedia.thumbnailUrl || cldPoster(viewingMedia.publicUrl, 1280)} controls autoPlay playsInline />
             )}
           </div>
           <dl className="ad-kv ad-mt">
@@ -513,6 +530,10 @@ export default function GalleryAdmin() {
               </dd>
             </div>
             <div>
+              <dt>Storage</dt>
+              <dd>{viewingMedia.storageProvider === 'CLOUDINARY' ? 'Cloudinary' : 'Cloudflare R2'}{viewingMedia.width && viewingMedia.height ? ` · ${viewingMedia.width} × ${viewingMedia.height} px` : ''}</dd>
+            </div>
+            <div>
               <dt>Storage key</dt>
               <dd className="ad-gm-break">{viewingMedia.storageKey}</dd>
             </div>
@@ -524,7 +545,7 @@ export default function GalleryAdmin() {
         <Confirm
           open
           title="Delete this media?"
-          text={`“${deletingMedia.title || deletingMedia.originalFileName}” will be deleted from Cloudflare R2 and removed from the gallery. This can’t be undone.`}
+          text={`“${deletingMedia.title || deletingMedia.originalFileName}” will be ${deletingMedia.storageProvider === 'CLOUDINARY' ? 'deleted from Cloudinary and ' : ''}removed from the gallery. This can’t be undone.`}
           confirmLabel="Delete"
           danger
           busy={busyId === deletingMedia.id}
@@ -569,13 +590,18 @@ function ClearFilters({ onClick }: { onClick: () => void }) {
   );
 }
 
-function CardActions({ busy, published, onToggle, onUp, onDown, onDelete, name }: { busy: boolean; published: boolean; onToggle: () => void; onUp?: () => void; onDown?: () => void; onDelete: () => void; name: string }) {
+function CardActions({ busy, published, onToggle, onUp, onDown, onDelete, onEdit, name }: { busy: boolean; published: boolean; onToggle: () => void; onUp?: () => void; onDown?: () => void; onDelete: () => void; onEdit?: () => void; name: string }) {
   return (
     <div className="ad-gm-actions">
       <button type="button" className={`ad-btn ad-btn--sm ${published ? 'ad-btn--ghost' : 'ad-btn--primary'}`} disabled={busy} onClick={onToggle}>
         <AIcon name={published ? 'eyeOff' : 'check'} size={15} /> {published ? 'Hide' : 'Publish'}
       </button>
       <span className="ad-gm-actions-end">
+        {onEdit && (
+          <button type="button" className="ad-btn ad-btn--ghost ad-btn--sm ad-gm-icon" disabled={busy} onClick={onEdit} aria-label={`Edit ${name}`} title="Edit title and category">
+            <AIcon name="edit" size={15} />
+          </button>
+        )}
         <button type="button" className="ad-btn ad-btn--ghost ad-btn--sm ad-gm-icon" disabled={busy || !onUp} onClick={onUp} aria-label={`Move ${name} earlier`} title="Move earlier">
           <AIcon name="arrowUp" size={15} />
         </button>
@@ -636,8 +662,58 @@ function InstagramPanel({ status, workerConfigured, refreshing, onRefresh, canRe
   );
 }
 
-/* ---------------- upload to Cloudflare R2 ---------------- */
-function UploadDialog({ onClose, onDone }: { onClose: () => void; onDone: (n: number, status: MediaPublishStatus) => void }) {
+/* ---------------- edit title / category of an upload ---------------- */
+function EditMediaDialog({ item, onClose, onDone }: { item: R2MediaItem; onClose: () => void; onDone: (m: R2MediaItem) => void }) {
+  const action = useAction();
+  const [title, setTitle] = useState(item.title || item.originalFileName.replace(/\.[^/.]+$/, ''));
+  const [category, setCategory] = useState(item.category && CATEGORIES.includes(item.category) ? item.category : CATEGORIES[0]);
+  const isImage = item.mediaType === 'IMAGE';
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    const updated = await action.run(() => api.media.update(item.id, { title, ...(isImage ? { category } : {}) }));
+    if (updated) onDone(updated);
+  };
+  return (
+    <Modal
+      open
+      title="Edit media"
+      onClose={() => !action.busy && onClose()}
+      footer={
+        <>
+          <button type="button" className="ad-btn ad-btn--ghost" onClick={onClose} disabled={action.busy}>
+            Cancel
+          </button>
+          <button type="submit" form="gm-edit" className="ad-btn ad-btn--primary" disabled={action.busy || !title.trim()}>
+            {action.busy ? 'Saving…' : 'Save'}
+          </button>
+        </>
+      }
+    >
+      <form id="gm-edit" onSubmit={save} className="ad-form-grid">
+        <Field label="Title" hint="Shown on the gallery card.">
+          {(p) => <input {...p} className="ad-input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} required />}
+        </Field>
+        {isImage ? (
+          <Field label="Category">
+            {(p) => (
+              <select {...p} className="ad-select" value={category} onChange={(e) => setCategory(e.target.value)}>
+                {CATEGORIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            )}
+          </Field>
+        ) : (
+          <span />
+        )}
+        {action.error && <p className="ad-alert ad-alert--error ad-span-2">{action.error.message}</p>}
+      </form>
+    </Modal>
+  );
+}
+
+/* ---------------- upload to Cloudinary (signed by the Worker) ---------------- */
+function UploadDialog({ onClose, onDone, onSaved }: { onClose: () => void; onDone: (n: number, status: MediaPublishStatus) => void; onSaved?: () => void }) {
   const [type, setType] = useState<MediaType>('IMAGE');
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
@@ -679,16 +755,27 @@ function UploadDialog({ onClose, onDone }: { onClose: () => void; onDone: (n: nu
     if (!files.length) return setError('Choose at least one file to upload.');
     setError(null);
     setProgress(0);
+    let done = 0;
     try {
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
         await api.media.upload(f, { title: title.trim() || f.name.replace(/\.[^/.]+$/, ''), category: type === 'IMAGE' ? category : undefined, status }, (pct) =>
           setProgress(Math.round(((i + pct / 100) / files.length) * 100)),
         );
+        done = i + 1;
       }
       onDone(files.length, status);
     } catch (err) {
-      setError(asApiError(err).message || 'The upload failed. Please try again.');
+      const msg = asApiError(err).message || 'The upload failed. Please try again.';
+      if (done > 0) {
+        // Keep only the files not uploaded yet, so trying again never adds a second copy.
+        setFiles(files.slice(done));
+        previewsRef.current.slice(0, done).forEach((u) => URL.revokeObjectURL(u));
+        previewsRef.current = previewsRef.current.slice(done);
+        setPreviews(previewsRef.current);
+        onSaved?.();
+        setError(`${done} of ${files.length} uploaded. ${msg} Press Upload to try the remaining ${files.length - done}.`);
+      } else setError(msg);
       setProgress(null);
     }
   };
@@ -764,7 +851,7 @@ function UploadDialog({ onClose, onDone }: { onClose: () => void; onDone: (n: nu
         {uploading && (
           <div className="ad-span-2 ad-gm-progress" role="progressbar" aria-valuenow={progress ?? 0} aria-valuemin={0} aria-valuemax={100} aria-label="Upload progress">
             <span style={{ width: `${progress}%` }} />
-            <em>Uploading to Cloudflare R2… {progress}%</em>
+            <em>Uploading to Cloudinary… {progress}%</em>
           </div>
         )}
         {error && <p className="ad-alert ad-alert--error ad-span-2">{error}</p>}

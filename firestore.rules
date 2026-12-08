@@ -60,10 +60,12 @@ service cloud.firestore {
       allow delete: if false; // hide a service instead, so old bills keep their history
 
       function validService(d) {
-        return d.keys().hasOnly(['name', 'category', 'price', 'durationMin', 'image', 'active', 'published', 'updatedAt'])
+        return d.keys().hasOnly(['name', 'category', 'price', 'priceFrom', 'durationMin', 'image', 'active', 'published', 'updatedAt'])
           && d.name is string && d.name.size() >= 2 && d.name.size() <= 80
           && isStr(d.category, 40)
           && (d.price == null || (isNum(d.price) && d.price > 0 && d.price <= 500000))
+          // a starting price ("₹499+"): stored only as true, and only with a price
+          && (!('priceFrom' in d) || (d.priceFrom == true && d.price != null))
           && (d.durationMin == null || (d.durationMin is int && d.durationMin >= 5 && d.durationMin <= 600))
           && isStr(d.image, 500)
           && d.active is bool && d.published is bool
@@ -386,13 +388,13 @@ service cloud.firestore {
     }
 
     match /galleryMedia/{id} {
-      allow read: if isAdmin() || isSyncBot() || (resource != null && (resource.data.status in ['published', 'PUBLISHED']) && (resource.data.storageProvider == 'CLOUDFLARE_R2' || resource.data.available == true));
-      allow create: if (isAdmin() && validR2MediaCreate(request.resource.data))
+      allow read: if isAdmin() || isSyncBot() || (resource != null && (resource.data.status in ['published', 'PUBLISHED']) && (resource.data.storageProvider in ['CLOUDFLARE_R2', 'CLOUDINARY'] || resource.data.available == true));
+      allow create: if (isAdmin() && (validR2MediaCreate(request.resource.data) || validCloudinaryCreate(request.resource.data, id)))
         || (isSyncBot() && validBotCreate(request.resource.data));
       // The owner's edits always stamp ownerUpdatedAt (server time): the Worker's 15-minute check
       // re-applies any post changed since its last check, so a lost notification can't leave the
       // public cache wrong.
-      allow update: if (isAdmin() && resource.data.storageProvider == 'CLOUDFLARE_R2' && validR2MediaUpdate(request.resource.data))
+      allow update: if (isAdmin() && resource.data.storageProvider in ['CLOUDFLARE_R2', 'CLOUDINARY'] && validR2MediaUpdate(request.resource.data))
         || (isAdmin()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'category', 'featured', 'altText', 'sortOrder', 'updatedAt', 'ownerUpdatedAt'])
           && request.resource.data.ownerUpdatedAt == request.time
@@ -401,11 +403,26 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(syncFields())
           && request.resource.data.igId == resource.data.igId
           && validSynced(request.resource.data) && stampOk(request.resource.data));
-      allow delete: if isAdmin() && resource.data.storageProvider == 'CLOUDFLARE_R2';
+      allow delete: if isAdmin() && resource.data.storageProvider in ['CLOUDFLARE_R2', 'CLOUDINARY'];
 
       function validR2MediaCreate(d) {
+        return d.storageProvider == 'CLOUDFLARE_R2' && validUploadFields(d);
+      }
+
+      // Cloudinary uploads: the file must be this record's own file in the studio's Cloudinary
+      // account (the Worker signs exactly eden-glow/gallery/<images|videos>/<record id>).
+      function validCloudinaryCreate(d, id) {
+        return d.storageProvider == 'CLOUDINARY'
+          && validUploadFields(d)
+          && ((d.mediaType == 'IMAGE' && d.storageKey == 'eden-glow/gallery/images/' + id)
+            || (d.mediaType == 'VIDEO' && d.storageKey == 'eden-glow/gallery/videos/' + id))
+          && d.publicUrl.matches('^https://res[.]cloudinary[.]com/vhu4lc1h/(image|video)/upload/.*')
+          && (!('width' in d) || isNum(d.width))
+          && (!('height' in d) || isNum(d.height));
+      }
+
+      function validUploadFields(d) {
         return d.keys().hasAll(['fileName', 'originalFileName', 'mediaType', 'storageProvider', 'storageKey', 'publicUrl', 'mimeType', 'sizeBytes', 'status', 'sortOrder', 'createdAt', 'updatedAt', 'createdBy'])
-          && d.storageProvider == 'CLOUDFLARE_R2'
           && d.mediaType in ['IMAGE', 'VIDEO']
           && d.status in ['PUBLISHED', 'HIDDEN']
           && isStr(d.fileName, 200)
@@ -421,8 +438,11 @@ service cloud.firestore {
       }
 
       function validR2MediaUpdate(d) {
-        return d.storageProvider == 'CLOUDFLARE_R2'
-          && d.mediaType in ['IMAGE', 'VIDEO']
+        return d.storageProvider == resource.data.storageProvider
+          && d.mediaType == resource.data.mediaType
+          && d.publicUrl == resource.data.publicUrl
+          && (!('title' in d) || isStr(d.title, 120))
+          && (!('category' in d) || isStr(d.category, 60))
           && d.status in ['PUBLISHED', 'HIDDEN']
           && isNum(d.sortOrder)
           && isStr(d.updatedAt, 50)

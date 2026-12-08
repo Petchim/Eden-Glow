@@ -2,7 +2,8 @@ import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import AIcon from '../components/AIcon.tsx';
 import { Badge, Card, Empty, ErrorNote, Field, Loading, Modal, PageHeader, SearchInput } from '../components/ui.tsx';
-import Img from '../../components/ui/Img.tsx';
+import ServiceThumb from '../../components/services-menu/ServiceThumb.tsx';
+import { defaultServiceImage } from '../../lib/serviceMenu.ts';
 import { api, type FieldErrors, type ServiceInput, type ServiceRow } from '../api/index.ts';
 import type { Service } from '../../types/models.ts';
 import { loyaltyApi } from '../api/loyalty.ts';
@@ -10,6 +11,8 @@ import { asApiError, useAction, useAdminTitle, useApi, useDebounced } from '../h
 import { money, num } from '../lib/format.ts';
 import type { ServiceCoinRule } from '../lib/loyalty.ts';
 import { websiteMenu } from '../lib/websiteMenu.ts';
+import { importablePriceList, PRICE_LIST_NOTES, PRICE_LIST_SOURCES, STUDIO_CATEGORIES, STUDIO_PRICE_LIST } from '../lib/studioPriceList.ts';
+import type { PriceListResult } from '../lib/priceListImport.ts';
 
 interface ServiceFormProps {
   open: boolean;
@@ -34,7 +37,7 @@ function ServiceForm({ open, service, categories, onClose, onSaved, coinRules }:
   const rewardsOn = loyaltyApi.available && coinRules !== null;
   useEffect(() => {
     if (open) {
-      setForm(service ? { ...service } : { name: '', category: categories[0] || '', price: '', durationMin: '', image: '', active: true, published: false });
+      setForm(service ? { ...service } : { name: '', category: categories[0] || '', price: '', durationMin: '', image: '', active: true, published: true });
       setError(null);
       const rule = service?.id ? coinRules?.[service.id] : undefined;
       setReward(rule ? { enabled: rule.enabled, coins: String(rule.coins), description: rule.description || '' } : EMPTY_REWARD);
@@ -104,15 +107,19 @@ function ServiceForm({ open, service, categories, onClose, onSaved, coinRules }:
         <Field label="Price (₹)" required error={fe.price} hint={service ? 'Saved invoices keep the price they were billed at.' : ''}>
           {(p) => <input {...p} className="ad-input" type="number" min="1" value={form.price ?? ''} onChange={set('price')} placeholder="Not set" />}
         </Field>
+        <label className="ad-check ad-span-2">
+          <input type="checkbox" checked={!!form.priceFrom} onChange={(e) => setForm({ ...form, priceFrom: e.target.checked })} />
+          <span>Starting price — shown as “{form.price ? money(Number(form.price)) : '₹…'}+” on the website menu</span>
+        </label>
         <Field label="Status">
           {(p) => (
-            <select {...p} className="ad-select" value={form.active === false ? 'off' : 'on'} onChange={(e) => setForm({ ...form, active: e.target.value === 'on' })}>
+            <select {...p} className="ad-select" value={form.active === false ? 'off' : 'on'} onChange={(e) => setForm({ ...form, active: e.target.value === 'on', published: e.target.value === 'on' })}>
               <option value="on">Active – shown when billing</option>
               <option value="off">Hidden</option>
             </select>
           )}
         </Field>
-        <Field label="Website" hint="Published services (name, category, price, duration) can be read by anyone. Customer and billing records never are.">
+        <Field label="Website" hint="Published services appear in the website menu (name, category, price, duration). Active services are published automatically; a hidden service is taken off the website. Customer and billing records are never public.">
           {(p) => (
             <select {...p} className="ad-select" value={form.published ? 'on' : 'off'} onChange={(e) => setForm({ ...form, published: e.target.value === 'on' })}>
               <option value="off">Not published</option>
@@ -161,6 +168,15 @@ export default function Services() {
   const coinRules = program.data ? program.data.serviceCoins : null;
   const importer = useAction();
   const [imported, setImported] = useState<{ added: number; skipped: number } | null>(null);
+  const [priceList, setPriceList] = useState(false);
+  // Active (billable) services that the website cannot show because they are not published.
+  const everything = useApi(() => api.services.list({ includeInactive: true }), [data]);
+  const unpublished = (everything.data || []).filter((s) => s.active && !s.published && (s.price ?? 0) > 0);
+  const publisher = useAction();
+  const publishActive = async () => {
+    const r = await publisher.run(() => api.services.publishActive());
+    if (r) reload();
+  };
   const importMenu = async () => {
     const r = await importer.run(() => api.services.importMenu(websiteMenu()));
     if (r) {
@@ -176,9 +192,14 @@ export default function Services() {
         title="Services"
         sub="The menu used for billing and appointments. Prices here apply to new bills only."
         actions={
-          <button type="button" className="ad-btn ad-btn--primary ad-btn--lg" onClick={() => setEdit({})}>
-            <AIcon name="plus" size={20} /> Add New Service
-          </button>
+          <>
+            <button type="button" className="ad-btn ad-btn--ghost ad-btn--lg" onClick={() => setPriceList(true)}>
+              Import studio price list
+            </button>
+            <button type="button" className="ad-btn ad-btn--primary ad-btn--lg" onClick={() => setEdit({})}>
+              <AIcon name="plus" size={20} /> Add New Service
+            </button>
+          </>
         }
       />
       <Card>
@@ -193,6 +214,15 @@ export default function Services() {
         </div>
         <ErrorNote error={error} onRetry={reload} />
         <ErrorNote error={importer.error} />
+        <ErrorNote error={publisher.error} />
+        {unpublished.length > 0 && (
+          <div className="ad-alert ad-mt-s" role="status">
+            {unpublished.length} active service{unpublished.length === 1 ? ' is' : 's are'} not on the website yet, so the website menu cannot show {unpublished.length === 1 ? 'it' : 'them'}.{' '}
+            <button type="button" className="ad-btn ad-btn--primary ad-btn--sm" onClick={publishActive} disabled={publisher.busy}>
+              {publisher.busy ? 'Publishing…' : `Show ${unpublished.length === 1 ? 'it' : `all ${unpublished.length}`} on the website`}
+            </button>
+          </div>
+        )}
         {imported && (
           <p className="ad-alert ad-mt-s" role="status">
             {imported.added
@@ -219,12 +249,12 @@ export default function Services() {
           <div className="ad-svc-manage">
             {data.map((s) => (
               <div key={s.id} className={`ad-svc-card ${s.active ? '' : 'is-off'}`}>
-                <Img src={s.image} alt="" className="ad-svc-card-img" />
+                <ServiceThumb src={s.image} fallback={defaultServiceImage(s.category, s.name)} className="ad-svc-card-img" sizes="320px" />
                 <div className="ad-svc-card-body">
                   <span className="ad-cap">{s.category}</span>
                   <b>{s.name}</b>
                   <span className="ad-svc-card-meta">
-                    <span className="ad-svc-price">{(s.price ?? 0) > 0 ? money(s.price) : 'Price not set'}</span>
+                    <span className="ad-svc-price">{(s.price ?? 0) > 0 ? `${money(s.price)}${s.priceFrom ? '+' : ''}` : 'Price not set'}</span>
                     <span className="ad-muted">{s.durationMin ? `${s.durationMin} mins` : 'Duration not set'}</span>
                     {coinRules?.[s.id]?.enabled && coinRules[s.id].coins > 0 && (
                       <span className="ad-rw-coins">
@@ -233,8 +263,8 @@ export default function Services() {
                     )}
                   </span>
                   <span className="ad-svc-card-foot">
-                    {s.active ? <Badge status="active">Active</Badge> : <Badge status="draft">Hidden</Badge>}
-                    {s.published && <Badge status="paid">On website</Badge>}
+                    {s.active ? <Badge status="active">Active</Badge> : <Badge status="draft">{s.published ? 'Not billable yet' : 'Hidden'}</Badge>}
+                    {s.published ? <Badge status="paid">On website</Badge> : <Badge status="draft">Not on website</Badge>}
                     <span className="ad-muted">{s.bookings} billed</span>
                     <button type="button" className="ad-icon-btn" onClick={() => setEdit(s)} aria-label={`Edit ${s.name}`}>
                       <AIcon name="edit" size={17} />
@@ -246,6 +276,14 @@ export default function Services() {
           </div>
         )}
       </Card>
+      <PriceListDialog
+        open={priceList}
+        onClose={() => setPriceList(false)}
+        onDone={() => {
+          reload();
+          settings.reload();
+        }}
+      />
       <ServiceForm
         open={!!edit}
         service={edit?.id ? edit : null}
@@ -260,5 +298,85 @@ export default function Services() {
         }}
       />
     </div>
+  );
+}
+
+/* Adds the studio's printed price list (lib/studioPriceList.ts). Shows what will happen first:
+   how many services, which already exist (left untouched) and which lines wait for the owner. */
+function PriceListDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+  const existing = useApi(() => (open ? api.services.list({ includeInactive: true }) : Promise.resolve([])), [open]);
+  const action = useAction();
+  const [result, setResult] = useState<PriceListResult | null>(null);
+  useEffect(() => {
+    if (open) setResult(null);
+  }, [open]);
+  const rows = importablePriceList();
+  const held = STUDIO_PRICE_LIST.filter((r) => r.review);
+  const have = new Set((existing.data || []).map((s) => s.name.toLowerCase()));
+  const already = rows.filter((r) => have.has(r.name.toLowerCase()));
+  const perCategory = STUDIO_CATEGORIES.map((c) => ({ c, n: rows.filter((r) => r.category === c).length }));
+  const run = async () => {
+    const r = await action.run(() => api.services.importPriceList({ categories: STUDIO_CATEGORIES, rows: rows.map(({ name, category, price, priceFrom, durationMin }) => ({ name, category, price, priceFrom, durationMin })) }));
+    if (r) {
+      setResult(r);
+      onDone();
+    }
+  };
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      wide
+      title="Import the studio price list"
+      footer={
+        <>
+          <button type="button" className="ad-btn ad-btn--ghost" onClick={onClose}>{result ? 'Close' : 'Cancel'}</button>
+          {!result && (
+            <button type="button" className="ad-btn ad-btn--primary" onClick={run} disabled={action.busy || existing.loading}>
+              {action.busy ? 'Importing…' : `Import ${rows.length - already.length} services`}
+            </button>
+          )}
+        </>
+      }
+    >
+      <ErrorNote error={action.error} />
+      {result ? (
+        <div className="ad-stack">
+          <p className="ad-alert" role="status">
+            Added {result.added} service{result.added === 1 ? '' : 's'}
+            {result.categoriesAdded.length > 0 && <> and {result.categoriesAdded.length} categories ({result.categoriesAdded.join(', ')})</>}.
+            {result.skipped.length > 0 && <> {result.skipped.length} already existed and were left unchanged.</>}
+          </p>
+          {result.fromNotSaved > 0 && (
+            <p className="ad-alert ad-alert--error">
+              {result.fromNotSaved} starting-price services (“₹499+”) were not saved: the published Firestore rules do not allow starting prices yet. Publish the updated rules, then run this import again (nothing is added twice).
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="ad-stack">
+          <p>
+            {STUDIO_PRICE_LIST.length} lines from the {PRICE_LIST_SOURCES.length} menu boards ({PRICE_LIST_SOURCES.join(', ')}), with every name and price exactly as printed.
+            They are added as <b>published</b> services. Services with a printed duration (3 facials) are also <b>active</b> for billing; the rest need a duration before they can be billed.
+          </p>
+          <ul className="ad-muted">
+            {perCategory.map(({ c, n }) => (
+              <li key={c}>{c}: {n}</li>
+            ))}
+          </ul>
+          {already.length > 0 && <p className="ad-alert">{already.length} are already in your list and will be left exactly as they are: {already.map((r) => r.name).join(', ')}.</p>}
+          {held.length > 0 && (
+            <div className="ad-alert">
+              <b>Held back until you confirm ({held.length}):</b>
+              <ul>{held.map((r) => <li key={r.name}>{r.printed} — {r.review}</li>)}</ul>
+            </div>
+          )}
+          <details>
+            <summary>Printed notes (not imported)</summary>
+            <ul className="ad-muted">{PRICE_LIST_NOTES.map((n) => <li key={n}>{n}</li>)}</ul>
+          </details>
+        </div>
+      )}
+    </Modal>
   );
 }

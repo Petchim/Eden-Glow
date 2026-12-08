@@ -8,14 +8,14 @@
    key exists. The 1-hour ID token is cached in KV (encrypted), so a
    sign-in costs one request at most once an hour.z
    ===================================================================== */
-import type { Fetch } from "../budget.js";
-import type { Env } from "../env.js";
+import type { Fetch } from "../worker/src/budget.js";
+import type { Env } from "../worker/src/env.js";
 import {
   decryptText,
   encryptText,
   type EncryptedValue,
-} from "../instagram/tokenCrypto.js";
-import { getJson, K, putJson } from "../store/kv.js";
+} from "../worker/src/instagram/tokenCrypto.js";
+import { getJson, K, putJson } from "../worker/src/store/kv.js";
 
 export interface BotSession {
   token: string;

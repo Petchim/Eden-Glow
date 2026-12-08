@@ -9,8 +9,12 @@ import type { IconName } from '../components/ui/Icon.tsx';
 import type { InstagramPost, MainNavItem, NavLink, Photo, Testimonial, TitleLines } from '../types/content.ts';
 import { CARD_IMAGES } from './images.ts';
 
+/** The full services menu: every treatment with prices, search and booking (src/pages/Services.tsx). */
+export const SERVICES_PATH = '/services';
+
 export const NAV: NavLink[] = [
   { label: 'Home', to: '/' },
+  { label: 'Services', to: SERVICES_PATH },
   { label: 'Hair', to: '/hair' },
   { label: 'Skin', to: '/skin' },
   { label: 'Nails', to: '/nails' },
@@ -23,10 +27,11 @@ export const NAV: NavLink[] = [
 
 /* Desktop header: five top-level items, with the service pages grouped under "Services".
    The mobile menu still lists every page in NAV. */
-const SERVICE_PATHS = ['/hair', '/skin', '/nails', '/lashes', '/makeup'];
+export const SERVICE_PATHS = ['/hair', '/skin', '/nails', '/lashes', '/makeup'];
 export const MAIN_NAV: MainNavItem[] = [
   { label: 'Home', to: '/' },
-  { label: 'Services', children: NAV.filter((l) => SERVICE_PATHS.includes(l.to)) },
+  // A direct link to the services menu (the separate Hair/Skin/… pages stay in the mobile menu, footer and search).
+  { label: 'Services', to: SERVICES_PATH },
   { label: 'Academy', to: '/academy' },
   { label: 'Gallery', to: '/gallery' },
   { label: 'Contact', to: '/contact' },

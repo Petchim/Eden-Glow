@@ -22,6 +22,8 @@ export interface MenuService {
   name: string;
   category: string;
   price: number | null;
+  /** A starting price, shown as "₹499+" (as printed on the studio menu). */
+  priceFrom?: boolean;
   durationMin: number | null;
   image: string;
 }
@@ -61,21 +63,66 @@ export const MENU_CATEGORIES: MenuCategoryInfo[] = [
 ];
 
 const FALLBACK_IMAGE: Photo = CARD_IMAGES.makeup;
+/** Photos for other admin categories, by how their name starts (e.g. "Hair", "Nails", "Makeup"). */
+const GROUP_IMAGES: [string, Photo][] = [['hair', CARD_IMAGES.hair], ['skin', CARD_IMAGES.skin], ['nail', CARD_IMAGES.nails], ['lash', CARD_IMAGES.lashes], ['makeup', CARD_IMAGES.makeup], ['bridal', CARD_IMAGES.makeup]];
 const BY_NAME = new Map<string, MenuCategoryInfo>();
 for (const c of MENU_CATEGORIES) for (const n of [c.title, ...c.aliases]) BY_NAME.set(norm(n), c);
 
 /** Booking entries the form knows (kept in step with BOOKING_SERVICES in data/content.ts). */
 const BOOKING_PREFIX: [string, string][] = [['hair', 'Hair'], ['skin', 'Skin'], ['nail', 'Nails'], ['lash', 'Lashes'], ['makeup', 'Makeup'], ['bridal', 'Bridal makeup']];
 
-/** The display category for an admin category name; other names keep their own title. */
-export function categoryFor(adminCategory: string): MenuCategoryInfo {
+/* The admin's original broad categories (Hair, Skin, Nails, Lashes) cover several studio
+   categories. A service filed under one is placed by words in its own name; when the name says
+   nothing clear it keeps a group of its own rather than being guessed into the wrong one. */
+const KEY = (k: string) => MENU_CATEGORIES.find((c) => c.key === k)!;
+const BROAD: Record<string, { rules: [RegExp, string][]; otherwise?: string }> = {
+  hair: {
+    rules: [
+      [/\bcolou?rs?\b|colouring|highlight|balayage|streak|root touch|global|ombre|toner/, 'hair-colour'],
+      [/\bspa\b/, 'hair-spa'],
+      [/\bcut\b|haircut|trim|fringe|bangs|blow ?dry|blow ?out|\bwash\b|ironing|styling|curling/, 'haircuts-styling'],
+      [/smooth|keratin|botox|nanoplast|rebond|straighten|\bperm|curls\b|waves\b|protein|treatment/, 'hair-treatments'],
+    ],
+  },
+  skin: {
+    rules: [
+      [/\bde ?tan\b|\bd tan\b/, 'detan'],
+      [/\bwax/, 'waxing'],
+      [/thread|\bbrows?\b|eyebrow|lash/, 'lash-brow'],
+    ],
+    otherwise: 'facial-skin',
+  },
+  nails: {
+    rules: [
+      [/pedicure|manicure|mani pedi/, 'pedicure-manicure'],
+      [/extension|acrylic|\bgel\b|overlay|polish|refill|removal|\btips?\b|nail art/, 'nail-extensions'],
+    ],
+  },
+  lashes: { rules: [], otherwise: 'lash-brow' },
+};
+BROAD.nail = BROAD.nails;
+BROAD.lash = BROAD.lashes;
+
+/** The display category for a service: its admin category name, and for the broad admin
+    categories (Hair, Skin, Nails, Lashes) the words in the service's own name. */
+export function categoryFor(adminCategory: string, serviceName = ''): MenuCategoryInfo {
   const n = norm(adminCategory);
+  const broad = BROAD[n];
+  if (broad) {
+    const name = norm(serviceName);
+    const hit = broad.rules.find(([re]) => re.test(name))?.[1] ?? broad.otherwise;
+    if (hit) return KEY(hit);
+  }
   const known = BY_NAME.get(n);
   if (known) return known;
   const title = String(adminCategory || '').trim() || 'Other services';
   const booking = BOOKING_PREFIX.find(([p]) => n.startsWith(p))?.[1] ?? 'Not sure yet';
-  return { key: `c-${n.replace(/ /g, '-') || 'other'}`, title, blurb: '', image: FALLBACK_IMAGE, aliases: [], booking };
+  const image = GROUP_IMAGES.find(([p]) => n.startsWith(p))?.[1] ?? FALLBACK_IMAGE;
+  return { key: `c-${n.replace(/ /g, '-') || 'other'}`, title, blurb: '', image, aliases: [], booking };
 }
+
+/** Default photo for a service without its own: its studio category's photo. */
+export const defaultServiceImage = (adminCategory: string, serviceName = ''): Photo => categoryFor(adminCategory, serviceName).image;
 
 /* ---------- price variants ---------- */
 
@@ -95,6 +142,8 @@ export interface MenuVariant {
   /** The service's own name, as on bills. */
   name: string;
   price: number | null;
+  /** A starting price ("₹499+"). */
+  priceFrom: boolean;
   durationMin: number | null;
 }
 
@@ -103,11 +152,16 @@ export interface MenuItem {
   name: string;
   categoryKey: string;
   categoryTitle: string;
+  /** The photo uploaded in the admin ('' when none). */
   image: string;
+  /** Shown when there is no uploaded photo (or it fails to load). */
+  categoryImage: Photo;
   /** Cheapest first; always at least one. */
   variants: MenuVariant[];
   /** Lowest known price across the variants. */
   fromPrice: number | null;
+  /** That lowest price is itself a starting price ("₹499+"). */
+  fromPriceFrom: boolean;
   /** True when the variants have different prices. */
   priceVaries: boolean;
 }
@@ -138,7 +192,7 @@ export function buildMenu(services: MenuService[]): Menu {
 
   for (const s of services) {
     if (!s || !String(s.name || '').trim()) continue;
-    const info = categoryFor(s.category);
+    const info = categoryFor(s.category, s.name);
     if (!groups.has(info.key)) groups.set(info.key, { info, items: new Map() });
     const { base, variant } = splitVariant(s.name);
     const items = groups.get(info.key)!.items;
@@ -155,17 +209,20 @@ export function buildMenu(services: MenuService[]): Menu {
     const list: MenuItem[] = [...items.entries()].map(([k, g]) => {
       const single = g.rows.length === 1;
       const variants = g.rows
-        .map(({ s, variant }) => ({ id: s.id, label: single ? s.name.trim() : variant || 'Standard', name: s.name.trim(), price: validPrice(s.price), durationMin: validDuration(s.durationMin) }))
+        .map(({ s, variant }) => ({ id: s.id, label: single ? s.name.trim() : variant || 'Standard', name: s.name.trim(), price: validPrice(s.price), priceFrom: s.priceFrom === true && validPrice(s.price) !== null, durationMin: validDuration(s.durationMin) }))
         .sort(byPrice);
       const prices = new Set(variants.map((v) => v.price));
+      const fromPrice = minOf(variants.map((v) => v.price));
       return {
         key: `${info.key}/${k}`,
         name: single ? g.rows[0].s.name.trim() : g.base,
         categoryKey: info.key,
         categoryTitle: info.title,
         image: g.image,
+        categoryImage: info.image,
         variants,
-        fromPrice: minOf(variants.map((v) => v.price)),
+        fromPrice,
+        fromPriceFrom: variants.some((v) => v.price === fromPrice && v.priceFrom),
         priceVaries: prices.size > 1,
       };
     });
@@ -190,10 +247,41 @@ export function searchMenu(menu: Menu, query: string): MenuItem[] {
   );
 }
 
+/* ---------- audience filters (Men / Women / Kids) ----------
+   Services have no audience field, so a treatment counts as "for men" etc. only when its own
+   name or option says so ("Men Haircut", "Haircut — Kids"). Nothing is guessed: a category
+   shows a filter only for audiences its services actually name. */
+
+export type Audience = 'men' | 'women' | 'kids';
+export const AUDIENCES: { key: Audience; label: string }[] = [
+  { key: 'men', label: 'Men' },
+  { key: 'women', label: 'Women' },
+  { key: 'kids', label: 'Kids' },
+];
+const AUDIENCE_WORDS: Record<Audience, RegExp> = {
+  kids: /\b(kids?|child|children|boys?|girls?|junior|baby|toddlers?)\b/,
+  women: /\b(women|womens|woman|ladies|lady|female|bridal|bride)\b/,
+  men: /\b(men|mens|man|male|gents?|gentlemen|groom|beard)\b/,
+};
+
+/** The audiences a treatment's own name or options mention. */
+export function audiencesOf(item: Pick<MenuItem, 'name' | 'variants'>): Audience[] {
+  const hay = norm([item.name, ...item.variants.map((v) => v.label)].join(' '));
+  return AUDIENCES.map((a) => a.key).filter((a) => AUDIENCE_WORDS[a].test(hay));
+}
+
+/** Audience filters worth offering for a list: only those that match at least one treatment. */
+export function audienceFilters(items: Pick<MenuItem, 'name' | 'variants'>[]): Audience[] {
+  const found = new Set(items.flatMap(audiencesOf));
+  return AUDIENCES.map((a) => a.key).filter((a) => found.has(a));
+}
+
 /* ---------- formatting ---------- */
 
 const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 export const formatPrice = (p: number | null): string => (p === null ? '' : `₹${inr.format(p)}`);
+/** A price as the studio prints it: "₹1,499", or "₹1,499+" for a starting price. */
+export const priceLabel = (p: number | null, from = false): string => (p === null ? '' : `${formatPrice(p)}${from ? '+' : ''}`);
 
 export function formatDuration(min: number | null): string {
   if (!min) return '';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bookItemLink, buildMenu, categoryFor, formatDuration, formatPrice, isServiceId, MENU_CATEGORIES, searchMenu, splitVariant, type MenuService } from '../src/lib/serviceMenu.ts';
+import { audienceFilters, audiencesOf, bookItemLink, buildMenu, categoryFor, defaultServiceImage, formatDuration, formatPrice, isServiceId, MENU_CATEGORIES, searchMenu, splitVariant, type MenuService } from '../src/lib/serviceMenu.ts';
 
 const svc = (id: string, name: string, category: string, price: number | null, durationMin: number | null = null, image = ''): MenuService => ({ id, name, category, price, durationMin, image });
 
@@ -16,6 +16,43 @@ describe('home services menu', () => {
     expect(categoryFor('Makeup')).toMatchObject({ title: 'Makeup', booking: 'Makeup' });
     expect(categoryFor('Massage').booking).toBe('Not sure yet');
     expect(MENU_CATEGORIES).toHaveLength(10);
+  });
+
+  it("services under the admin's broad categories (Hair, Skin, Nails, Lashes) go to the studio category their name names", () => {
+    const key = (cat: string, name: string) => categoryFor(cat, name).key;
+    expect(key('Hair', 'Men Haircut')).toBe('haircuts-styling');
+    expect(key('Hair', 'Blow Dry / Blow Outs')).toBe('haircuts-styling');
+    expect(key('Hair', 'Global Colour — Long')).toBe('hair-colour');
+    expect(key('Hair', 'Balayage')).toBe('hair-colour');
+    expect(key('Hair', 'Keratin Treatment — Short')).toBe('hair-treatments');
+    expect(key('Hair', 'Smoothing — Long')).toBe('hair-treatments');
+    expect(key('Hair', 'Hair Spa — Short')).toBe('hair-spa');
+    expect(key('Skin', 'Face Detan')).toBe('detan');
+    expect(key('Skin', 'Full Arms Waxing')).toBe('waxing');
+    expect(key('Skin', 'Eyebrow Threading')).toBe('lash-brow');
+    expect(key('Skin', 'Hydra Facial')).toBe('facial-skin');
+    expect(key('Nails', 'Spa Pedicure')).toBe('pedicure-manicure');
+    expect(key('Nails', 'Gel Extensions')).toBe('nail-extensions');
+    expect(key('Lashes', 'Classic Set')).toBe('lash-brow');
+    // a name that says nothing clear is not guessed into a studio category
+    expect(categoryFor('Hair', 'saran testing')).toMatchObject({ title: 'Hair', booking: 'Hair' });
+    expect(categoryFor('Nails', 'Something')).toMatchObject({ title: 'Nails', booking: 'Nails' });
+    // a studio category name is never second-guessed by the service name
+    expect(key('Waxing', 'Hair Colour (Men)')).toBe('waxing');
+    // the menu groups them the same way
+    const m = buildMenu([svc('a', 'Men Haircut', 'Hair', 449), svc('b', 'Face Detan', 'Skin', 799)]);
+    expect(m.categories.find((c) => c.key === 'haircuts-styling')!.items.map((i) => i.name)).toEqual(['Men Haircut']);
+    expect(m.categories.find((c) => c.key === 'detan')!.items.map((i) => i.name)).toEqual(['Face Detan']);
+  });
+
+  it("every service has a default photo: its studio category's, or its own group's", () => {
+    for (const c of MENU_CATEGORIES) expect(defaultServiceImage(c.title).src).toBe(c.image.src);
+    expect(defaultServiceImage('Hair', 'Root Touch Up')).toBe(MENU_CATEGORIES.find((c) => c.key === 'hair-colour')!.image);
+    expect(defaultServiceImage('Hair', 'saran testing').src).toMatch(/service-hair/);
+    expect(defaultServiceImage('Makeup', 'Party Makeup').src).toMatch(/service-makeup/);
+    const item = buildMenu([svc('x', 'Clean-up', 'Facial', 800), svc('y', 'Hydra Facial', 'Facial', 1500, null, 'https://example.com/own.jpg')]).categories.find((c) => c.key === 'facial-skin')!.items;
+    expect(item.find((i) => i.name === 'Clean-up')).toMatchObject({ image: '', categoryImage: MENU_CATEGORIES.find((c) => c.key === 'facial-skin')!.image });
+    expect(item.find((i) => i.name === 'Hydra Facial')!.image).toBe('https://example.com/own.jpg'); // an uploaded photo always wins
   });
 
   it('price variations: names sharing a base become one treatment with every option and price shown', () => {
@@ -35,7 +72,7 @@ describe('home services menu', () => {
     expect(global.variants.map((v) => [v.label, v.price, v.id])).toEqual([['Short', 2500, 'b'], ['Medium', 3500, 'c'], ['Long', 4500, 'a']]);
     expect(global).toMatchObject({ fromPrice: 2500, priceVaries: true });
     const single = colour.items.find((i) => i.name === 'Root Touch-up')!;
-    expect(single.variants).toEqual([{ id: 'd', label: 'Root Touch-up', name: 'Root Touch-up', price: 1200, durationMin: 60 }]);
+    expect(single.variants).toEqual([{ id: 'd', label: 'Root Touch-up', name: 'Root Touch-up', price: 1200, priceFrom: false, durationMin: 60 }]);
     expect(single.priceVaries).toBe(false);
     expect(menu.count).toBe(4);
   });
@@ -66,6 +103,25 @@ describe('home services menu', () => {
     expect(formatDuration(90)).toBe('1 hr 30 min');
     expect(formatDuration(120)).toBe('2 hr');
     expect(formatDuration(null)).toBe('');
+  });
+
+  it('Men / Women / Kids filters come only from what the service names say', () => {
+    const menu = buildMenu([
+      svc('m', 'Men Haircut', 'Haircuts & Styling', 449, 30),
+      svc('b', 'Beard Trim & Styling', 'Haircuts & Styling', 249, 20),
+      svc('k', 'Kids Haircut', 'Haircuts & Styling', 349, 30),
+      svc('w1', 'Haircut — Women', 'Haircuts & Styling', 599),
+      svc('l', 'Layer Cut', 'Haircuts & Styling', 799, 45),
+    ]);
+    const items = menu.categories.find((c) => c.key === 'haircuts-styling')!.items;
+    const of = (name: string) => audiencesOf(items.find((i) => i.name === name)!);
+    expect(of('Men Haircut')).toEqual(['men']);
+    expect(of('Beard Trim & Styling')).toEqual(['men']);
+    expect(of('Kids Haircut')).toEqual(['kids']);
+    expect(of('Haircut — Women')).toEqual(['women']); // "women" is not mistaken for "men"
+    expect(of('Layer Cut')).toEqual([]); // no audience named → only under "All Services"
+    expect(audienceFilters(items)).toEqual(['men', 'women', 'kids']);
+    expect(audienceFilters(items.filter((i) => i.name === 'Layer Cut'))).toEqual([]);
   });
 
   it('Book Now opens the existing booking form with the service pre-selected', () => {
