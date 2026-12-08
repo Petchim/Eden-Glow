@@ -6,7 +6,8 @@
      f_auto   best format the browser supports (AVIF/WebP/…)
      q_auto   visually lossless automatic quality
      c_limit  shrink to the width asked for, never enlarge
-   Non-Cloudinary URLs (old R2 records, site images) pass through as-is.
+   Videos play from the original file (see cldVideo). Non-Cloudinary URLs
+   (old R2 records, site images) pass through as-is.
    ===================================================================== */
 
 export const CLOUDINARY_CLOUD_NAME = 'vhu4lc1h';
@@ -33,9 +34,10 @@ export function cldSrcSet(url: string, widths: number[] = [480, 960, 1600]): str
   return widths.map((w) => `${cldImage(url, w)} ${w}w`).join(', ');
 }
 
-/** A video with automatic quality (same format as uploaded, so every browser can play it). */
+/** A video is played from its original file: on the Free plan Cloudinary refuses on-the-fly
+    transformations of large videos, and the original always plays. Only the poster is transformed. */
 export function cldVideo(url: string): string {
-  return withTransform(url, 'video', 'q_auto');
+  return url;
 }
 
 /** A poster frame (first frame) for an uploaded video, or undefined for non-Cloudinary videos. */

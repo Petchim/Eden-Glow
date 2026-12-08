@@ -232,7 +232,7 @@ describe('optimised delivery URLs', () => {
     expect(cldImage(img, 960)).toBe('https://res.cloudinary.com/vhu4lc1h/image/upload/f_auto,q_auto,c_limit,w_960/v1765190000/eden-glow/gallery/images/med_a.jpg');
     expect(cldSrcSet(img, [480, 960])).toBe(`${cldImage(img, 480)} 480w, ${cldImage(img, 960)} 960w`);
     const vid = 'https://res.cloudinary.com/vhu4lc1h/video/upload/v1/eden-glow/gallery/videos/med_b.mov';
-    expect(cldVideo(vid)).toBe('https://res.cloudinary.com/vhu4lc1h/video/upload/q_auto/v1/eden-glow/gallery/videos/med_b.mov');
+    expect(cldVideo(vid)).toBe(vid); // the original always plays (no on-the-fly video transformation)
     expect(cldPoster(vid, 640)).toBe('https://res.cloudinary.com/vhu4lc1h/video/upload/so_0,f_auto,q_auto,c_limit,w_640/v1/eden-glow/gallery/videos/med_b.jpg');
     // old R2 records, site images and other accounts pass through untouched
     for (const u of ['https://media.edenglowstudio.com/gallery/images/x.jpg', '/images/home/hero.jpg', 'https://res.cloudinary.com/other/image/upload/x.jpg']) {
