@@ -30,5 +30,6 @@ INSTAGRAM_REDIRECT_URI = ""
 # Gallery uploads (Cloudinary). Not a secret; the API key and secret are set with
 #   npx wrangler secret put CLOUDINARY_API_KEY   and   npx wrangler secret put CLOUDINARY_API_SECRET
 CLOUDINARY_CLOUD_NAME = "vhu4lc1h"
-# Admin addresses allowed to call the Worker, comma-separated (the Cloudflare Pages domain + local dev).
-ADMIN_ORIGINS = "https://eden-glow.pages.dev,http://localhost:5173"
+# Admin addresses allowed to call the Worker, comma-separated (the live custom domain, the
+# Cloudflare Pages domain + local dev).
+ADMIN_ORIGINS = "https://edenglow.apextrio.tech,https://eden-glow.pages.dev,http://localhost:5173"

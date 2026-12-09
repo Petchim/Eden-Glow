@@ -420,7 +420,8 @@ service cloud.firestore {
             || (d.mediaType == 'VIDEO' && d.storageKey == 'eden-glow/gallery/videos/' + id))
           && d.publicUrl.matches('^https://res[.]cloudinary[.]com/vhu4lc1h/(image|video)/upload/.*')
           && (!('width' in d) || isNum(d.width))
-          && (!('height' in d) || isNum(d.height));
+          && (!('height' in d) || isNum(d.height))
+          && (!('assetId' in d) || (d.assetId is string && d.assetId.matches('^[a-f0-9]{32}$')));
       }
 
       function validUploadFields(d) {

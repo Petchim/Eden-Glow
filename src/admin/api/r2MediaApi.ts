@@ -87,6 +87,7 @@ interface UploadTicket {
 export interface CloudinaryUpload {
   public_id: string;
   secure_url: string;
+  asset_id?: string;
   bytes?: number;
   width?: number;
   height?: number;
@@ -160,6 +161,7 @@ export function cloudinaryRecord(
     ...(typeof up.width === 'number' ? { width: up.width } : {}),
     ...(typeof up.height === 'number' ? { height: up.height } : {}),
     ...(up.format ? { format: up.format } : {}),
+    ...(typeof up.asset_id === 'string' && /^[a-f0-9]{32}$/.test(up.asset_id) ? { assetId: up.asset_id } : {}),
     ...(mediaType === 'VIDEO' && typeof up.duration === 'number' ? { durationSeconds: Math.round(up.duration) } : {}),
   };
 }

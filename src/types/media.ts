@@ -54,6 +54,8 @@ export interface R2MediaItem {
   width?: number;
   height?: number;
   format?: string;
+  /** Cloudinary's own asset id (new uploads) */
+  assetId?: string;
 }
 
 export interface CreateMediaUploadInput {

@@ -25,7 +25,12 @@ vi.mock('firebase/firestore', () => ({
     const d = store.docs.get(ref.id);
     return { id: ref.id, exists: () => !!d, data: () => d };
   },
-  getDocs: async () => ({ docs: [...store.docs].map(([id, d]) => ({ id, data: () => d })) }),
+  // like the real query: orderBy('sortOrder', 'desc')
+  getDocs: async () => ({
+    docs: [...store.docs]
+      .sort(([, a], [, b]) => Number(b.sortOrder ?? 0) - Number(a.sortOrder ?? 0))
+      .map(([id, d]) => ({ id, data: () => d })),
+  }),
   setDoc: async (ref: { id: string }, data: Record<string, unknown>) => {
     store.ops.push(`setDoc ${ref.id}`);
     if (store.failSet) throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
@@ -150,6 +155,57 @@ describe('Cloudinary uploads (admin gallery)', () => {
     expect(store.docs.get(MEDIA_ID)).toMatchObject({ storageProvider: 'CLOUDINARY' });
   });
 
+  it("keeps Cloudinary's asset id, and ignores one that does not look like an asset id", async () => {
+    cloudAnswer = { status: 200, body: { ...(cloudAnswer.body as object), asset_id: '3515c6000a548515f1134043f9785c2f' } };
+    expect(await (await api()).upload(file(), {})).toMatchObject({ assetId: '3515c6000a548515f1134043f9785c2f' });
+    store.docs.clear();
+    cloudAnswer = { status: 200, body: { ...(cloudAnswer.body as object), asset_id: '<b>nope</b>' } };
+    expect((await (await api()).upload(file(), {})).assetId).toBeUndefined();
+  });
+
+  it('several images upload one after another, each with its own signature', async () => {
+    const media = await api();
+    for (const name of ['a.jpg', 'b.png', 'c.webp']) await media.upload(file(name, name.endsWith('png') ? 'image/png' : name.endsWith('webp') ? 'image/webp' : 'image/jpeg'), { status: 'PUBLISHED' });
+    expect(workerCalls.map((c) => c.path)).toEqual(['/api/media/sign', '/api/media/sign', '/api/media/sign']);
+    expect(sentForms).toHaveLength(3);
+    expect(store.ops.filter((o) => o.startsWith('setDoc'))).toHaveLength(3);
+  });
+
+  it('a failed upload can be retried: the retry asks for a fresh signature and saves once', async () => {
+    cloudAnswer = { status: 500, body: { error: { message: 'Server error' } } };
+    const media = await api();
+    await expect(media.upload(file(), {})).rejects.toMatchObject({ message: 'Cloudinary: Server error' });
+    expect(store.docs.size).toBe(0);
+    cloudAnswer = { status: 200, body: { public_id: ticket().fields.public_id, secure_url: `https://res.cloudinary.com/vhu4lc1h/image/upload/v1/eden-glow/gallery/images/${MEDIA_ID}.jpg`, bytes: 2048 } };
+    await media.upload(file(), {});
+    expect(workerCalls.filter((c) => c.path === '/api/media/sign')).toHaveLength(2);
+    expect(store.docs.size).toBe(1);
+  });
+
+  it('a network failure reaching Cloudinary is reported clearly and saves nothing', async () => {
+    class DeadXHR extends FakeXHR {
+      send() {
+        setTimeout(() => this.onerror?.(), 0);
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', DeadXHR);
+    await expect((await api()).upload(file(), {})).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/reach Cloudinary/) });
+    expect(store.docs.size).toBe(0);
+  });
+
+  it('when the upload service cannot be reached (e.g. Worker not deployed), says so and uploads nothing', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    await expect((await api()).upload(file(), {})).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/Unable to reach the gallery upload service/) });
+    expect(sentForms).toHaveLength(0);
+  });
+
+  it('an admin the Worker rejects (not the owner) cannot upload', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: 'Only the studio owner can do this.' } }), { status: 403 })));
+    await expect((await api()).upload(file(), {})).rejects.toMatchObject({ status: 403 });
+    expect(sentForms).toHaveLength(0);
+    expect(store.docs.size).toBe(0);
+  });
+
   it('videos go to the video endpoint and keep their duration', async () => {
     cloudAnswer = { status: 200, body: { public_id: ticket('VIDEO').fields.public_id, secure_url: `https://res.cloudinary.com/vhu4lc1h/video/upload/v1/eden-glow/gallery/videos/${MEDIA_ID}.mp4`, bytes: 9_000_000, format: 'mp4', duration: 14.6, width: 1080, height: 1920 } };
     const item = await (await api()).upload(file('salon.mp4', 'video/mp4', 4096), { status: 'HIDDEN' });
@@ -222,6 +278,16 @@ describe('managing uploaded media', () => {
     await expect(media.update(MEDIA_ID, { title: '   ' })).rejects.toMatchObject({ status: 400 });
     expect((await media.setStatus(MEDIA_ID, 'HIDDEN')).status).toBe('HIDDEN');
     expect((await media.list()).map((m) => m.id).sort()).toEqual(['med_r2', MEDIA_ID].sort());
+  });
+
+  it('reorder swaps places with the neighbour (old and new records together)', async () => {
+    store.docs.set(MEDIA_ID, { ...cloudRecord, sortOrder: 2 });
+    store.docs.set('med_r2', { ...r2Record, sortOrder: 1 });
+    const media = await api();
+    expect(await media.reorder(MEDIA_ID, 'DOWN')).toBe(true);
+    expect(store.docs.get(MEDIA_ID)?.sortOrder).toBe(1);
+    expect(store.docs.get('med_r2')?.sortOrder).toBe(2);
+    expect(await media.reorder('med_r2', 'UP')).toBe(false); // already first
   });
 });
 

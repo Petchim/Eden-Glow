@@ -341,6 +341,9 @@ describe('Cloudinary galleryMedia rules', () => {
     await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_other3'), cld('med_mj3k2a1b_other3', { publicUrl: 'https://res.cloudinary.com/someone-else/image/upload/x.jpg' })));
     await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_other4'), cld('med_mj3k2a1b_other4', { publicUrl: 'https://evil.example/x.jpg' })));
     await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_other5'), cld('med_mj3k2a1b_other5', { width: 'wide' })));
+    // Cloudinary's asset id is optional, and must look like one
+    await assertSucceeds(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_asset1'), cld('med_mj3k2a1b_asset1', { assetId: '3515c6000a548515f1134043f9785c2f' })));
+    await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_asset2'), cld('med_mj3k2a1b_asset2', { assetId: '<script>' })));
     // an image record can't name a video file
     await assertFails(setDoc(doc(owner(), 'galleryMedia', 'med_mj3k2a1b_other6'), cld('med_mj3k2a1b_other6', { storageKey: 'eden-glow/gallery/videos/med_mj3k2a1b_other6' })));
     // only the owner
