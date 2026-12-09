@@ -1,0 +1,272 @@
+/* =====================================================================
+   ADMIN LOGIN — "home-inspired" interior with a centred glass card.
+   ---------------------------------------------------------------------
+   Only the login page imports this file. The background is a local,
+   optimised interior photograph (public/images/admin/login-interior*).
+   Brand palette (from the design brief):
+     burgundy #78152F · rose #9B3450 · ivory #FFF9F5 · blush #F8E8E5
+     champagne gold #C9A46A · soft brown text #604A45
+   ===================================================================== */
+
+.ad-login {
+  --lg-burgundy: #78152f;
+  --lg-rose: #9b3450;
+  --lg-ivory: #fff9f5;
+  --lg-blush: #f8e8e5;
+  --lg-gold: #c9a46a;
+  --lg-text: #604a45;
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  background: #f1e2da;
+  color: var(--lg-text);
+}
+
+/* ---------- interior background ---------- */
+.ad-login-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background-color: #f1e2da;
+  background-image: url('/images/admin/login-interior.jpg');
+  background-image: image-set(url('/images/admin/login-interior.webp') type('image/webp'), url('/images/admin/login-interior.jpg') type('image/jpeg'));
+  background-size: cover;
+  background-position: center 58%;
+}
+/* warm light pooling behind the card + a soft vignette keeps the form the focus */
+.ad-login-bg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 34% 58% at 50% 50%, rgba(255, 249, 245, 0.42), rgba(255, 249, 245, 0) 72%),
+    radial-gradient(ellipse 120% 90% at 50% 45%, rgba(255, 249, 245, 0) 55%, rgba(96, 74, 69, 0.2));
+}
+
+.ad-login-stage {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: clamp(70px, 9vh, 96px) 20px clamp(28px, 5vh, 56px);
+}
+
+/* ---------- glass card ---------- */
+.ad-login .ad-login-card {
+  position: relative;
+  width: min(600px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 58px clamp(22px, 6vw, 72px) 0;
+  border-radius: 36px;
+  border: 1px solid rgba(201, 164, 106, 0.6);
+  background: linear-gradient(180deg, rgba(255, 249, 245, 0.9), rgba(255, 249, 245, 0.8));
+  -webkit-backdrop-filter: blur(16px) saturate(1.08);
+  backdrop-filter: blur(16px) saturate(1.08);
+  box-shadow:
+    0 0 0 7px rgba(255, 249, 245, 0.28),
+    0 1px 0 rgba(255, 255, 255, 0.8) inset,
+    0 50px 90px -40px rgba(96, 74, 69, 0.55),
+    0 0 80px -10px rgba(255, 236, 214, 0.75);
+  animation: ad-login-in 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes ad-login-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+/* lotus emblem resting on the card's top edge */
+.ad-login-emblem {
+  position: absolute;
+  left: 50%;
+  top: -46px;
+  transform: translateX(-50%);
+  color: var(--lg-gold);
+  filter: drop-shadow(0 0 10px rgba(255, 236, 205, 0.95));
+  pointer-events: none;
+}
+
+/* brand */
+.ad-login-brand { display: flex; flex-direction: column; align-items: center; margin-bottom: 10px; }
+.ad-login-brand .ad-logo-lotus { display: none; }
+.ad-login-brand .ad-logo-name {
+  font-family: var(--script);
+  font-size: clamp(50px, 7vw, 68px);
+  color: var(--lg-burgundy);
+  line-height: 1.05;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+.ad-login-brand .ad-logo-sub {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 8px;
+  padding-left: 0;
+  font-family: var(--serif);
+  font-size: clamp(19px, 2.4vw, 24px);
+  font-weight: 500;
+  letter-spacing: 0.42em;
+  color: var(--lg-burgundy);
+}
+.ad-login-brand .ad-logo-sub::before,
+.ad-login-brand .ad-logo-sub::after {
+  content: '';
+  width: clamp(40px, 9vw, 86px);
+  height: 1px;
+  background: linear-gradient(90deg, rgba(201, 164, 106, 0), var(--lg-gold));
+}
+.ad-login-brand .ad-logo-sub::after { background: linear-gradient(90deg, var(--lg-gold), rgba(201, 164, 106, 0)); margin-left: -0.42em; }
+.ad-login-panel {
+  margin-top: 12px;
+  font-family: var(--serif);
+  font-size: clamp(19px, 2.2vw, 23px);
+  letter-spacing: 0.06em;
+  color: var(--lg-text);
+}
+
+/* headings */
+.ad-login .ad-login-card h1 {
+  font-family: var(--serif);
+  font-size: clamp(28px, 3.4vw, 38px);
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  color: var(--lg-burgundy);
+}
+.ad-login-lede { margin: -6px 0 12px; text-align: center; color: var(--lg-text); font-size: 15.5px; }
+
+/* fields */
+.ad-login-field {
+  display: flex;
+  align-items: center;
+  height: 58px;
+  border: 1px solid rgba(201, 164, 106, 0.32);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 18px -14px rgba(96, 74, 69, 0.45);
+  overflow: hidden;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.ad-login-field:focus-within { border-color: var(--lg-rose); box-shadow: 0 0 0 3px rgba(155, 52, 80, 0.14), 0 8px 18px -14px rgba(96, 74, 69, 0.45); }
+.ad-login-field.has-error { border-color: var(--ad-red); }
+.ad-login-ico { width: 56px; height: 100%; display: grid; place-items: center; flex: none; color: var(--lg-burgundy); }
+.ad-login-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 14px 0 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font-size: 16px;
+  color: #3a2622;
+}
+.ad-login-field input::placeholder { color: #8a716b; }
+.ad-login-eye { flex: none; width: 54px; height: 100%; border: 0; background: none; color: var(--lg-text); cursor: pointer; border-radius: 0 14px 14px 0; }
+.ad-login-eye:hover { color: var(--lg-burgundy); }
+
+/* remember / forgot */
+.ad-login-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin: 4px 0 2px; }
+.ad-login .ad-check { color: var(--lg-text); font-size: 15px; }
+.ad-login .ad-check input { width: 19px; height: 19px; accent-color: var(--lg-burgundy); }
+.ad-login .ad-link { color: var(--lg-burgundy); font-weight: 600; }
+.ad-login-row .ad-link { font-family: var(--serif); font-size: 17px; text-decoration: none; }
+.ad-login-row .ad-link:hover { text-decoration: underline; }
+.ad-login-help { font-size: 14px; color: var(--lg-text); background: rgba(248, 232, 229, 0.85); border: 1px solid rgba(201, 164, 106, 0.28); padding: 10px 12px; border-radius: 12px; }
+
+/* sign in */
+.ad-login .ad-login-submit {
+  height: 60px;
+  margin-top: 6px;
+  border-radius: 14px;
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #fff;
+  background: linear-gradient(180deg, var(--lg-rose) -60%, var(--lg-burgundy) 70%);
+  box-shadow: 0 16px 30px -16px rgba(120, 21, 47, 0.85), 0 1px 0 rgba(255, 255, 255, 0.18) inset;
+  transition: transform 0.15s, box-shadow 0.2s, filter 0.2s;
+}
+.ad-login .ad-login-submit:hover:not(:disabled) { background: linear-gradient(180deg, var(--lg-rose) -30%, var(--lg-burgundy) 80%); filter: brightness(1.06); transform: translateY(-1px); }
+.ad-login .ad-login-submit:active:not(:disabled) { transform: translateY(0); }
+.ad-login .ad-login-submit:focus-visible { outline: 2px solid var(--lg-gold); outline-offset: 3px; }
+
+.ad-login .ad-alert { border-radius: 12px; }
+.ad-login-demo { font-size: 13px; color: var(--ad-amber); background: var(--ad-amber-bg); border: 1px solid #f1d9a8; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.ad-login-demo code { background: #fff7e6; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+
+/* wave + home at the bottom of the card */
+.ad-login-foot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 92px;
+  margin: 8px calc(-1 * clamp(22px, 6vw, 72px)) 0;
+  border-radius: 0 0 35px 35px;
+  background: linear-gradient(180deg, rgba(248, 232, 229, 0) 10%, rgba(248, 232, 229, 0.75));
+  overflow: hidden;
+}
+.ad-login-wave { position: absolute; left: 0; right: 0; top: 18px; width: 100%; height: 40px; fill: none; stroke: var(--lg-gold); stroke-width: 1.2; opacity: 0.8; }
+.ad-login-home {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-top: 4px;
+  border-radius: 50%;
+  color: var(--lg-gold);
+  transition: color 0.2s, background 0.2s;
+}
+.ad-login-home:hover { color: var(--lg-burgundy); background: rgba(255, 249, 245, 0.8); }
+.ad-login-home:focus-visible { outline: 2px solid var(--lg-burgundy); outline-offset: 2px; }
+
+/* ---------- tablet ---------- */
+@media (max-width: 900px) {
+  .ad-login .ad-login-card { width: min(560px, 100%); }
+}
+
+/* ---------- short desktop / laptop screens: keep the whole card in view ---------- */
+@media (min-width: 561px) and (max-height: 860px) {
+  .ad-login-stage { padding-top: 62px; padding-bottom: 20px; }
+  .ad-login .ad-login-card { padding-top: 44px; gap: 10px; }
+  .ad-login-emblem { top: -40px; width: 56px; height: auto; }
+  .ad-login-brand { margin-bottom: 2px; }
+  .ad-login-brand .ad-logo-name { font-size: 54px; }
+  .ad-login-brand .ad-logo-sub { margin-top: 4px; font-size: 19px; }
+  .ad-login-panel { margin-top: 6px; font-size: 19px; }
+  .ad-login .ad-login-card h1 { font-size: 31px; }
+  .ad-login-lede { margin-bottom: 6px; }
+  .ad-login-field { height: 52px; }
+  .ad-login .ad-login-submit { height: 54px; font-size: 22px; }
+  .ad-login-foot { height: 70px; }
+}
+
+/* ---------- mobile ---------- */
+@media (max-width: 560px) {
+  .ad-login-bg {
+    background-image: url('/images/admin/login-interior.jpg');
+    background-image: image-set(url('/images/admin/login-interior-960.webp') type('image/webp'), url('/images/admin/login-interior.jpg') type('image/jpeg'));
+    background-position: 16% 60%;
+  }
+  .ad-login-bg::after { background: linear-gradient(180deg, rgba(255, 249, 245, 0.18), rgba(255, 249, 245, 0.05) 40%, rgba(96, 74, 69, 0.18)); }
+  .ad-login-stage { padding: 58px 12px 22px; place-items: start center; }
+  .ad-login .ad-login-card { padding: 46px 20px 0; border-radius: 28px; gap: 12px; box-shadow: 0 0 0 5px rgba(255, 249, 245, 0.3), 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 30px 60px -30px rgba(96, 74, 69, 0.55); }
+  .ad-login-emblem { top: -36px; width: 52px; height: auto; }
+  .ad-login-brand { margin-bottom: 4px; }
+  .ad-login-brand .ad-logo-sub { gap: 12px; letter-spacing: 0.36em; }
+  .ad-login-lede { font-size: 15px; margin-bottom: 6px; }
+  .ad-login-field { height: 54px; }
+  .ad-login .ad-login-submit { height: 56px; font-size: 22px; }
+  .ad-login-foot { height: 76px; margin-inline: -20px; border-radius: 0 0 27px 27px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ad-login .ad-login-card { animation: none; }
+  .ad-login .ad-login-submit { transition: none; }
+}

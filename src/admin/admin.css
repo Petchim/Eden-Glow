@@ -359,50 +359,7 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
 .ad-modal-body { padding: 8px 22px 18px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
 .ad-modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 22px 18px; border-top: 1px solid var(--ad-line); flex-wrap: wrap; }
 
-/* ---------- login ---------- */
-.ad-login { display: grid; grid-template-columns: 1.03fr 1fr; min-height: 100vh; background: #fbefec; }
-.ad-login-art { position: relative; overflow: hidden; min-height: 320px; background: #3a1418; }
-.ad-login-img { position: absolute; inset: 0; }
-.ad-login-img img { width: 100%; height: 100%; object-fit: cover; }
-.ad-login-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(40, 10, 14, 0) 45%, rgba(40, 10, 14, 0.78)); }
-.ad-login-art-text { position: absolute; left: clamp(20px, 3vw, 40px); bottom: clamp(28px, 7vh, 80px); z-index: 1; color: #fff5f0; max-width: 420px; }
-.ad-login-rule { display: block; width: 220px; height: 1px; background: var(--ad-gold); margin-bottom: 18px; opacity: 0.8; }
-.ad-login-pillars { font-family: var(--serif); font-size: 18px; margin-bottom: 12px; }
-.ad-login-quote { font-family: var(--serif); font-style: italic; font-size: clamp(24px, 2.4vw, 30px); line-height: 1.25; }
-.ad-login-side { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 20px; background: radial-gradient(120% 80% at 80% 0%, #fdf2ef, #f8e5e1); }
-.ad-login-sprig { position: absolute; color: rgba(185, 129, 67, 0.55); pointer-events: none; }
-.ad-login-sprig--top { right: -10px; top: -20px; width: 230px; transform: rotate(160deg); }
-.ad-login-sprig--bottom { left: -20px; bottom: -20px; width: 200px; }
-.ad-login-brand { display: flex; flex-direction: column; align-items: center; margin-bottom: 26px; position: relative; }
-.ad-login-brand .ad-logo-name { color: var(--ad-wine); font-size: 64px; }
-.ad-login-brand .ad-logo-sub { color: var(--ad-wine-deep); font-size: 22px; letter-spacing: 0.3em; }
-.ad-login-brand .ad-logo-lotus { display: none; }
-.ad-login-panel { display: flex; align-items: center; gap: 16px; margin-top: 12px; font-family: var(--serif); font-size: 20px; letter-spacing: 0.08em; color: var(--ad-wine-deep); }
-.ad-login-panel::before, .ad-login-panel::after { content: ''; width: 66px; height: 1px; background: rgba(122, 24, 48, 0.4); }
-.ad-login-card {
-  width: min(560px, 100%); background: rgba(255, 252, 251, 0.86); border: 1px solid #f1dcd8; border-radius: 22px; padding: clamp(24px, 4vw, 44px);
-  box-shadow: 0 24px 60px -30px rgba(122, 24, 48, 0.35); display: flex; flex-direction: column; gap: 14px; position: relative; backdrop-filter: blur(6px);
-}
-.ad-login-card h1 { font-size: clamp(28px, 3vw, 36px); text-align: center; color: var(--ad-wine-deep); }
-.ad-login-lede { text-align: center; color: var(--ad-body); margin-bottom: 10px; }
-.ad-login-field { display: flex; align-items: center; height: 58px; border: 1px solid #e6d3d0; border-radius: 10px; background: #fff; overflow: hidden; }
-.ad-login-field:focus-within { border-color: var(--ad-rose); box-shadow: 0 0 0 3px rgba(194, 94, 116, 0.14); }
-.ad-login-field.has-error { border-color: var(--ad-red); }
-.ad-login-ico { width: 58px; height: 100%; display: grid; place-items: center; color: var(--ad-wine); border-right: 1px solid #efe1de; background: #fcf6f5; flex: none; }
-.ad-login-field input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; padding: 0 16px; font-size: 16px; background: none; }
-.ad-login-eye { border: 0; background: none; width: 50px; height: 100%; color: var(--ad-body); }
-.ad-login-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
-.ad-login-row .ad-link { text-decoration: none; }
-.ad-login-help { font-size: 13.5px; color: var(--ad-body); background: #fbecea; padding: 10px 12px; border-radius: 10px; }
-.ad-login-submit { height: 58px; font-family: var(--serif); font-size: 22px; font-weight: 500; border-radius: 12px; }
-.ad-or { display: flex; align-items: center; gap: 16px; color: var(--ad-muted); font-size: 13px; margin: 6px 0; }
-.ad-or::before, .ad-or::after { content: ''; flex: 1; height: 1px; background: #ead7d4; }
-.ad-login-secure { display: flex; align-items: center; gap: 18px; padding: 16px 22px; border-radius: 12px; background: #f9e4e2; color: var(--ad-wine); }
-.ad-login-secure span { display: flex; flex-direction: column; color: var(--ad-ink); }
-.ad-login-secure b { font-family: var(--serif); font-weight: 600; font-size: 16px; }
-.ad-login-secure small { color: var(--ad-body); }
-.ad-login-demo { font-size: 13px; color: var(--ad-amber); background: var(--ad-amber-bg); border: 1px solid #f1d9a8; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.ad-login-demo code { background: #fff7e6; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+/* login: see ./login.css (imported by pages/Login.tsx) */
 
 /* ---------- responsive ---------- */
 @media (max-width: 1500px) {
@@ -426,9 +383,6 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
   .ad-scrim { display: block; position: fixed; inset: 0; background: rgba(40, 10, 14, 0.4); z-index: 39; opacity: 0; pointer-events: none; transition: opacity 0.3s; }
   .ad-scrim.is-open { opacity: 1; pointer-events: auto; }
   .ad-side-foot { height: 160px; }
-  .ad-login { grid-template-columns: 1fr; }
-  .ad-login-art { min-height: 34vh; }
-  .ad-login-art-text { bottom: 22px; }
 }
 @media (max-width: 760px) {
   .ad-grid--3, .ad-grid--2, .ad-grid--dash { grid-template-columns: minmax(0, 1fr); }
@@ -447,9 +401,6 @@ a.ad-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 30px -18px rgb
   .ad-form-grid { grid-template-columns: 1fr; }
   .ad-card { padding: 16px 14px; }
   .ad-card-title { font-size: 20px; }
-  .ad-login-brand .ad-logo-name { font-size: 48px; }
-  .ad-login-panel::before, .ad-login-panel::after { width: 36px; }
-  .ad-login-side { padding: 28px 16px; }
 }
 @media (max-width: 420px) {
   .ad-stats, .ad-stats--5 { grid-template-columns: minmax(0, 1fr); }

@@ -1,30 +1,14 @@
 import { useState, type FormEvent } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import AIcon from '../components/AIcon.tsx';
-import AdminLogo from '../components/AdminLogo.tsx';
-import Img from '../../components/ui/Img.tsx';
-import { HOME_IMAGES } from '../../data/images.ts';
+import AdminLogo, { Lotus } from '../components/AdminLogo.tsx';
+import '../login.css';
 import { useAuth } from '../auth.tsx';
 import { api, DEMO_LOGIN, USING_MOCK } from '../api/index.ts';
 import { firebaseConfigured, missingFirebaseConfig } from '../../lib/firebase.ts';
 import { useAdminTitle } from '../hooks.ts';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function Sprig({ className }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 160 200" fill="none" stroke="currentColor" strokeWidth="1" aria-hidden="true">
-      <path d="M20 190C50 140 80 90 150 10" />
-      {[30, 60, 90, 120].map((t, i) => (
-        <g key={t} transform={`translate(${20 + t * 0.95} ${190 - t * 1.18}) rotate(${-40 + i * 4})`}>
-          <path d="M0 0c-6-18 0-36 16-44 4 18-2 34-16 44z" />
-          <path d="M0 0c4-14 9-28 16-44" opacity=".6" />
-          <path d="M0 0c18-4 34 2 42 18-18 4-34-2-42-18z" />
-        </g>
-      ))}
-    </svg>
-  );
-}
 
 export default function Login() {
   useAdminTitle('Sign in');
@@ -80,25 +64,18 @@ export default function Login() {
 
   return (
     <div className="ad-login">
-      <div className="ad-login-art">
-        <Img src={HOME_IMAGES.about.src} alt="Eden Glow Studio salon interior with round mirrors and styling chairs" className="ad-login-img" priority />
-        <div className="ad-login-art-text">
-          <span className="ad-login-rule" aria-hidden="true" />
-          <p className="ad-login-pillars">Beauty Services &nbsp;|&nbsp; Self-Care &nbsp;|&nbsp; Confidence</p>
-          <p className="ad-login-quote">“A more beautiful you, Every day.”</p>
-        </div>
-      </div>
+      {/* Decorative interior (warm living room, lit arch, plants); purely visual. */}
+      <div className="ad-login-bg" aria-hidden="true" />
 
-      <div className="ad-login-side">
-        <Sprig className="ad-login-sprig ad-login-sprig--top" />
-        <Sprig className="ad-login-sprig ad-login-sprig--bottom" />
-        <div className="ad-login-brand">
-          <AdminLogo />
-          <span className="ad-login-panel">Admin Panel</span>
-        </div>
+      <main className="ad-login-stage">
+        <form className="ad-login-card" onSubmit={submit} noValidate aria-labelledby="ad-login-title">
+          <Lotus className="ad-login-emblem" size={64} />
+          <div className="ad-login-brand">
+            <AdminLogo />
+            <span className="ad-login-panel">Admin Panel</span>
+          </div>
 
-        <form className="ad-login-card" onSubmit={submit} noValidate>
-          <h1>Sign in to your account</h1>
+          <h1 id="ad-login-title">Sign in to your account</h1>
           <p className="ad-login-lede">Manage appointments, billing, customers and more.</p>
 
           {notConnected && (
@@ -171,7 +148,7 @@ export default function Login() {
           <div className="ad-login-row">
             <label className="ad-check">
               <input type="checkbox" checked={form.remember} onChange={(e) => setForm({ ...form, remember: e.target.checked })} />
-              <span>Keep me signed in on this device</span>
+              <span>Remember me on this device</span>
             </label>
             <button type="button" className="ad-link" onClick={() => setForgot((f) => !f)} aria-expanded={forgot}>
               Forgot password?
@@ -198,18 +175,6 @@ export default function Login() {
             {!busy && <AIcon name="arrow" size={18} />}
           </button>
 
-          <div className="ad-or" aria-hidden="true">
-            <span>OR</span>
-          </div>
-
-          <div className="ad-login-secure">
-            <AIcon name="shield" size={30} stroke={1.3} />
-            <span>
-              <b>This is a secure admin area.</b>
-              <small>Only authorised access is allowed.</small>
-            </span>
-          </div>
-
           {demo && (
             <div className="ad-login-demo">
               <b>Demo mode</b> — no server is connected yet, so this sign-in only checks sample credentials in your browser and does not protect real data.
@@ -221,8 +186,17 @@ export default function Login() {
               </button>
             </div>
           )}
+
+          <div className="ad-login-foot">
+            <svg className="ad-login-wave" viewBox="0 0 600 40" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0 26C120 6 220 6 300 22S480 40 600 14" />
+            </svg>
+            <Link to="/" className="ad-login-home" aria-label="Back to the Eden Glow website" title="Back to the website">
+              <AIcon name="home" size={26} stroke={1.3} />
+            </Link>
+          </div>
         </form>
-      </div>
+      </main>
     </div>
   );
 }
