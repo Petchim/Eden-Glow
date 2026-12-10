@@ -39,25 +39,25 @@ export const BUSINESS: BusinessDetails = {
   // WhatsApp number in international format, DIGITS ONLY.
   // Example format: country code + number, e.g. '91XXXXXXXXXX'
   // Booking, contact and academy enquiries are sent to this number.
-  whatsappNumber: '', // TODO: add the studio's WhatsApp number
+  whatsappNumber: '918798897679',
 
   // Phone number for the "Call" button (digits, may start with +)
-  phone: '', // TODO: e.g. '+91XXXXXXXXXX'
+  phone: '+918798897679',
   // How the phone number should be displayed on the page
-  phoneDisplay: '', // TODO: e.g. '+91 XXXXX XXXXX'
+  phoneDisplay: '+91 87988 97679',
 
   // Used as the enquiry fallback when no WhatsApp number is set
   email: '', // TODO: optional, e.g. 'hello@yourdomain.com'
 
   // Studio address — one line per array item
-  address: [], // TODO: e.g. ['Shop No. X, Street', 'Area, City – PIN']
+  address: ['P.No.176, 19th St, CDN Nagar', 'Nerkundram, Chennai, Tamil Nadu 600107'],
 
   // Opening hours — one entry per row
-  hours: [], // TODO: e.g. [{ days: 'Tue – Sun', time: '10:00 am – 8:00 pm' }, { days: 'Monday', time: 'Closed' }]
+  hours: [{ days: 'Open daily', time: '9:00 am – 9:00 pm' }],
 
-  googleMapsUrl: '', // TODO: paste the Google Maps share link (for the Directions button)
+  googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=Eden+Glow+Studio+Unisex+Salon+%26+Academy%2C+P.No.176%2C+19th+St%2C+CDN+Nagar%2C+Nerkundram%2C+Chennai%2C+Tamil+Nadu+600107',
   // Google Maps → Share → "Embed a map" → copy only the src="…" URL
-  googleMapsEmbedUrl: '', // TODO: e.g. 'https://www.google.com/maps/embed?pb=…'
+  googleMapsEmbedUrl: 'https://www.google.com/maps?q=Eden+Glow+Studio+Unisex+Salon+%26+Academy%2C+P.No.176%2C+19th+St%2C+CDN+Nagar%2C+Nerkundram%2C+Chennai%2C+Tamil+Nadu+600107&output=embed',
 
   // Link to a studio video (e.g. YouTube or Instagram Reel). While empty, the home page
   // shows "Tour Our Studio" (salon photos in the gallery) instead of "Watch Our Studio".
@@ -70,11 +70,11 @@ export const BUSINESS: BusinessDetails = {
   // and the city is added to the home page title. `country` is a two-letter code, e.g. 'IN'.
   // The first line of `address` above is used as the street address for search engines.
   location: {
-    area: '', // TODO: optional, e.g. the neighbourhood
-    city: '', // TODO
-    region: '', // TODO: optional, state or region
-    postalCode: '', // TODO: optional
-    country: '', // TODO: optional, e.g. 'IN'
+    area: 'Nerkundram',
+    city: 'Chennai',
+    region: 'Tamil Nadu',
+    postalCode: '600107',
+    country: 'IN',
   },
 
   // ---------- search engines & link previews ----------
@@ -85,7 +85,7 @@ export const BUSINESS: BusinessDetails = {
 
   // Optional: opening hours in schema.org format for search engines, e.g. ['Tu-Su 10:00-20:00'].
   // (The `hours` list above is what visitors see; keep the two in step.)
-  openingHoursSchema: [],
+  openingHoursSchema: ['Mo-Su 09:00-21:00'],
   // Optional: price band for search engines, e.g. '₹₹'. Leave empty if unsure.
   priceRange: '',
 };

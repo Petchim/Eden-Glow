@@ -1,5 +1,5 @@
 /* =====================================================================
-   ACADEMY — keep everything as placeholders until confirmed.
+   ACADEMY — only add confirmed course details.
    ---------------------------------------------------------------------
    Do not add course names, fees, durations, eligibility, certificates
    or accreditation unless they are real and confirmed. Anything in
@@ -51,18 +51,16 @@ export const ACADEMY: AcademyContent = {
 
   // Training areas. Set `status` to '' once a course is confirmed.
   categories: [
-    { title: 'Makeup artistry', text: '[Short description — to be confirmed]', image: ACADEMY_IMAGES.categories.makeup, status: 'Details coming soon' },
-    { title: 'Hair styling', text: '[Short description — to be confirmed]', image: ACADEMY_IMAGES.categories.hair, status: 'Details coming soon' },
-    { title: 'Nail technology', text: '[Short description — to be confirmed]', image: ACADEMY_IMAGES.categories.nails, status: 'Details coming soon' },
-    { title: 'Lash styling', text: '[Short description — to be confirmed]', image: ACADEMY_IMAGES.categories.lashes, status: 'Details coming soon' },
-    { title: 'Skin care', text: '[Short description — to be confirmed]', image: ACADEMY_IMAGES.categories.skin, status: 'Details coming soon' },
+    { title: 'Makeup artistry', text: 'Learn skin prep, colour matching, everyday and occasion looks, and how to build a polished finish.', image: ACADEMY_IMAGES.categories.makeup, status: 'Enquire for details' },
+    { title: 'Hair styling', text: 'Cutting, styling and finishing techniques, with a focus on texture, shape and healthy hair.', image: ACADEMY_IMAGES.categories.hair, status: 'Enquire for details' },
+    { title: 'Nail technology', text: 'Manicure and nail-art fundamentals, from careful prep and shaping to colour, shine and detail.', image: ACADEMY_IMAGES.categories.nails, status: 'Enquire for details' },
+    { title: 'Lash styling', text: 'Lash application, lifts and brow care, with an emphasis on safe, precise technique.', image: ACADEMY_IMAGES.categories.lashes, status: 'Enquire for details' },
+    { title: 'Skin care', text: 'Skin analysis, facial techniques and product knowledge for calm, healthy-looking skin.', image: ACADEMY_IMAGES.categories.skin, status: 'Enquire for details' },
   ],
 
-  // Course details. Replace each [placeholder] once confirmed.
-  courses: [
-    { name: '[Course name]', duration: '[Duration — to be confirmed]', fee: '[Fee — to be confirmed]', eligibility: '[Eligibility — to be confirmed]', certificate: '[Certificate — to be confirmed]', info: '[Short course description]' },
-    { name: '[Course name]', duration: '[Duration — to be confirmed]', fee: '[Fee — to be confirmed]', eligibility: '[Eligibility — to be confirmed]', certificate: '[Certificate — to be confirmed]', info: '[Short course description]' },
-  ],
+  // Course details (name, duration, fee, eligibility, certificate, info). Add a course here only once it is
+  // confirmed; while the list is empty the "Course details" block is hidden on the Academy page.
+  courses: [],
 
   // Shown in the enquiry form
   interests: ['Makeup artistry', 'Hair styling', 'Nail technology', 'Lash styling', 'Skin care', 'Not sure yet'],

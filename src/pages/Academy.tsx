@@ -37,7 +37,7 @@ export default function Academy() {
           <div className="offer-head">
             <SectionTitle eyebrow="Course categories" lines={['Choose your', '*craft.*']} id="courses-title" />
             <Reveal delay={100} className="offer-intro">
-              <p className="lede">Training areas planned for the academy. Course content, fees, duration, eligibility and certification will be confirmed before enrolment opens.</p>
+              <p className="lede">Training areas at the academy. Send an enquiry and the studio will share course content, fees, duration, eligibility and certification.</p>
             </Reveal>
           </div>
           <div className="acards">
@@ -47,31 +47,33 @@ export default function Academy() {
                 <div className="acard-body">
                   <span className="o-num">{String(i + 1).padStart(2, '0')}</span>
                   <h3 className="o-title">{c.title}</h3>
-                  <p className="o-text placeholder">{c.text}</p>
+                  <p className="o-text">{c.text}</p>
                   {c.status && <span className="tag">{c.status}</span>}
                 </div>
               </Reveal>
             ))}
           </div>
 
+          {A.courses.length > 0 && (
           <div className="courses">
             <h3 className="mini-label">Course details</h3>
             {A.courses.map((c, i) => (
               <Reveal as="article" className="course" key={i} delay={i * 100}>
                 <div className="course-head">
                   <span className="course-num">{String(i + 1).padStart(2, '0')}</span>
-                  <h4 className="placeholder">{c.name}</h4>
+                  <h4>{c.name}</h4>
                 </div>
-                <p className="placeholder course-info">{c.info}</p>
+                <p className="course-info">{c.info}</p>
                 <dl>
-                  <div><dt>Duration</dt><dd className="placeholder">{c.duration}</dd></div>
-                  <div><dt>Fee</dt><dd className="placeholder">{c.fee}</dd></div>
-                  <div><dt>Eligibility</dt><dd className="placeholder">{c.eligibility}</dd></div>
-                  <div><dt>Certificate</dt><dd className="placeholder">{c.certificate}</dd></div>
+                  <div><dt>Duration</dt><dd>{c.duration}</dd></div>
+                  <div><dt>Fee</dt><dd>{c.fee}</dd></div>
+                  <div><dt>Eligibility</dt><dd>{c.eligibility}</dd></div>
+                  <div><dt>Certificate</dt><dd>{c.certificate}</dd></div>
                 </dl>
               </Reveal>
             ))}
           </div>
+          )}
         </div>
       </section>
 

@@ -114,7 +114,7 @@ export const ABOUT: { eyebrow: string; title: TitleLines; paragraphs: string[]; 
     'Eden Glow Studio is a beauty space made for the small, unhurried moments that leave you feeling more like yourself — a fresh cut, a calm facial, nails done just so, or makeup for a day you’ll want to remember.',
     'Every visit begins with a conversation. We take time to understand what you want, what suits you and how you live, so the result feels personal rather than prescribed.',
   ],
-  note: '[Your studio story — add how Eden Glow began, in your own words.]',
+  note: '', // optional extra line (e.g. how the studio began); hidden while empty
 };
 
 /* Home hero — short reassurance points under the buttons (keep them factual). */

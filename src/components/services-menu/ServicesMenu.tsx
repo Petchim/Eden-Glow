@@ -164,7 +164,8 @@ export default function ServicesMenu({ page = false }: { page?: boolean }) {
         </div>
       </section>
 
-      <Featured cats={FEATURED.map((k) => byKey.get(k)!).filter(Boolean)} href={href} onExplore={exploreLink} />
+      {/* Featured treatments only on the /services page, not on the home page. */}
+      {page && <Featured cats={FEATURED.map((k) => byKey.get(k)!).filter(Boolean)} href={href} onExplore={exploreLink} />}
     </>
   );
 }

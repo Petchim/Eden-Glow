@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { GALLERY_CATEGORIES, GALLERY_IMAGES } from '../data/images.ts';
+import { GALLERY_CATEGORIES } from '../data/images.ts';
 import { BOOK_PATH } from '../data/content.ts';
 import { usePageMeta } from '../hooks/usePageMeta.ts';
 import GalleryGrid from '../components/GalleryGrid.tsx';
@@ -112,19 +112,20 @@ export default function Gallery() {
   // Uploaded R2 videos
   const r2Videos = useMemo(() => r2Media.filter((m) => m.mediaType === 'VIDEO'), [r2Media]);
 
-  // Combined images: uploaded R2 images + all 40 original stock images preserved
-  const galleryImages: GalleryImage[] = useMemo(() => {
-    const uploadedImages: GalleryImage[] = r2Media
-      .filter((m) => m.mediaType === 'IMAGE')
-      .map((m) => ({
-        cat: m.category || 'Hair',
-        caption: m.title || m.originalFileName,
-        src: cldImage(m.publicUrl, 960),
-        full: cldImage(m.publicUrl, 2000),
-        ratio: 'p',
-      }));
-    return [...uploadedImages, ...GALLERY_IMAGES];
-  }, [r2Media]);
+  // Only images uploaded through the admin (no hardcoded stock photos)
+  const galleryImages: GalleryImage[] = useMemo(
+    () =>
+      r2Media
+        .filter((m) => m.mediaType === 'IMAGE')
+        .map((m) => ({
+          cat: m.category || 'Hair',
+          caption: m.title || m.originalFileName,
+          src: cldImage(m.publicUrl, 960),
+          full: cldImage(m.publicUrl, 2000),
+          ratio: 'p' as const,
+        })),
+    [r2Media],
+  );
 
   const totalVideosCount = r2Videos.length + instagramVideos.length;
 
@@ -191,6 +192,7 @@ export default function Gallery() {
                 <GalleryGrid
                   items={galleryImages}
                   filters
+                  note={false}
                   filter={activeCategory}
                   onFilter={onCategoryFilter}
                 />

@@ -52,6 +52,10 @@ function Sidebar({ open, onClose, onLogout }: { open: boolean; onClose: () => vo
               <span>{n.label}</span>
             </NavLink>
           ))}
+          <Link to="/" className="ad-nav-link" onClick={onClose}>
+            <AIcon name="chevronLeft" size={22} stroke={1.5} />
+            <span>Back to website</span>
+          </Link>
           <button type="button" className="ad-nav-link" onClick={onLogout}>
             <AIcon name="logout" size={22} stroke={1.5} />
             <span>Logout</span>
@@ -216,6 +220,10 @@ function Profile({ onLogout }: { onLogout: () => void }) {
           <Link to="/admin/settings" className="ad-pop-item" onClick={() => setOpen(false)}>
             <AIcon name="settings" size={18} />
             <span>Settings</span>
+          </Link>
+          <Link to="/" className="ad-pop-item" onClick={() => setOpen(false)}>
+            <AIcon name="home" size={18} />
+            <span>Back to website</span>
           </Link>
           <button type="button" className="ad-pop-item" onClick={onLogout}>
             <AIcon name="logout" size={18} />

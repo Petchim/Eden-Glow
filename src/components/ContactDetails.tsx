@@ -49,9 +49,7 @@ export default function ContactDetails() {
         )}
         {insta ? (
           <a className="tlink" href={BUSINESS.instagramUrl} target="_blank" rel="noopener noreferrer"><span>{BUSINESS.instagramHandle || 'Instagram'}</span><Icon name="arrow" /></a>
-        ) : (
-          <p className="fine placeholder">[Instagram — to be added]</p>
-        )}
+        ) : null}
       </div>
       <div className="ci">
         <h3><Icon name="clock" size={16} />Opening hours</h3>

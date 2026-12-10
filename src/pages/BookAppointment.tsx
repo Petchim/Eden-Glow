@@ -22,18 +22,9 @@ export default function BookAppointment() {
           </ol>
         </nav>
         <div className="bpage-head">
-          <SectionTitle as="h1" eyebrow="Appointment enquiry" lines={['Reserve your', '*moment.*']} id="page-title" />
-          <Reveal delay={100}>
-            <ol className="booking-steps">
-              <li><i>i.</i>Choose your service, date and time.</li>
-              <li><i>ii.</i>Send your request — it goes straight to the studio.</li>
-              <li><i>iii.</i>The studio replies to confirm availability.</li>
-            </ol>
-          </Reveal>
+          <SectionTitle as="h2" lines={['Reserve your moment.']} id="page-title" />
+         
         </div>
-        <p className="notice" role="note">
-          <b>Please note:</b> your request is sent to the studio, but your preferred slot is confirmed only when the studio replies.
-        </p>
         {/* key: re-initialise if the user follows a different "Book" link while on this page */}
         <BookingForm key={`${service}|${treatment}|${item}`} initialService={service} initialTreatment={treatment} initialItem={item} />
       </div>

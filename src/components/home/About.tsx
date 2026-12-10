@@ -23,7 +23,7 @@ export default function About() {
             {ABOUT.paragraphs.map((p) => (
               <p className="lede about-p" key={p.slice(0, 20)}>{p}</p>
             ))}
-            <p className="about-note placeholder">{ABOUT.note}</p>
+            {ABOUT.note && <p className="about-note">{ABOUT.note}</p>}
             <a className="tlink about-link" href="#services"><span>Explore our services</span><Icon name="arrow" /></a>
           </Reveal>
         </div>
