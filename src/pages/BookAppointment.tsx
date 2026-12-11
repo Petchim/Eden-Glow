@@ -1,7 +1,6 @@
 import { Link, useSearchParams } from 'react-router-dom';
 import { usePageMeta } from '../hooks/usePageMeta.ts';
 import BookingForm from '../components/BookingForm.tsx';
-import Reveal from '../components/ui/Reveal.tsx';
 import SectionTitle from '../components/ui/SectionTitle.tsx';
 
 export default function BookAppointment() {
